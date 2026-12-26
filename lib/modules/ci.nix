@@ -51,6 +51,7 @@ in
             pkgs.findutils
             pkgs.gnugrep
             pkgs.jq
+            pkgs.zstd
           ]
         }:$PATH
         export PARTS=${lib.escapeShellArg (builtins.toJSON (attrNames parts))}

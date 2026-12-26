@@ -7,7 +7,7 @@ set -euo pipefail
 part=$1
 mkdir -p "$2"
 dir=$(cd "$2" && pwd)
-# Larger ones are quicker to put together again than to carry around.
+# What is larger is quicker to make again than to carry around.
 most=$((300 * 1024 * 1024))
 
 if [ -n "${3:-}" ] && ! jq -en --argjson has "$PARTS" --argjson runs "$3" '($has | sort) == ($runs | sort)' >/dev/null; then
@@ -37,22 +37,40 @@ nix path-info --accept-flake-config --derivation --recursive "$target" >"$work/c
 
 xargs nix-store --check-validity --print-invalid <"$work/named" | sort >"$work/absent"
 comm -23 "$work/named" "$work/absent" |
-  xargs nix path-info --json --json-format 1 --closure-size |
-  jq -r --argjson most "$most" '
-    (.info? // .) | to_entries[]
-    | select(.value.deriver != null and (.value.signatures // [] | length) == 0 and .value.closureSize < $most)
-    | .key | if startswith("/") then . else "/nix/store/" + . end' |
-  sort -u >"$work/built"
+  xargs nix path-info --json --json-format 1 |
+  jq -c --argjson most "$most" '
+    to_entries[] | .value + {path: .key}
+    | select(.deriver != null and (.signatures // [] | length) == 0 and .narSize < $most)' >"$work/built"
 
-# Only what is new makes the directory worth saving.
-sed 's|^/nix/store/\([^-]*\)-.*|\1|' "$work/named" | sort -u >"$work/wanted"
+# `nix copy` would bring along all that a path refers to, gigabytes that the public caches have. So each
+# path is put into the cache alone, as https://nix.dev/manual/nix/latest/protocols/binary-cache says.
+keep() {
+  local path hash
+  path=$(jq -r .path <<<"$1")
+  hash=$(basename "$path" | cut -d- -f1)
+  nix-store --dump "$path" | zstd -q -3 -o "$dir/nar/$hash.nar.zst"
+  jq -r --arg url "nar/$hash.nar.zst" '
+    def name: ltrimstr("/nix/store/");
+    "StorePath: \(.path)", "URL: \($url)", "Compression: zstd", "NarHash: \(.narHash)", "NarSize: \(.narSize)",
+    "References: \(.references | map(name) | join(" "))", "Deriver: \(.deriver | name)",
+    (.ca | values | "CA: \(.)")' <<<"$1" >"$work/$hash.narinfo"
+  mv "$work/$hash.narinfo" "$dir/"
+}
+export -f keep
+export dir work
+
+mkdir -p "$dir/nar"
+printf 'StoreDir: /nix/store\nWantMassQuery: 1\nPriority: 10\n' >"$dir/nix-cache-info"
+hashes='s|^/nix/store/\([^-]*\)-.*|\1|'
+sed "$hashes" "$work/named" | sort -u >"$work/wanted"
 find "$dir" -maxdepth 1 -name '*.narinfo' -printf '%f\n' | sed 's/\.narinfo$//' | sort >"$work/had"
-sed 's|^/nix/store/\([^-]*\)-.*|\1|' "$work/built" | sort | comm -23 - "$work/had" >"$work/new"
+jq -r .path "$work/built" | sed "$hashes" | sort | comm -23 - "$work/had" >"$work/new"
+# Only what is new makes the directory worth saving.
 if [ -s "$work/new" ]; then
-  xargs nix copy --no-check-sigs --to "file://$dir?compression=zstd&parallel-compression=true" <"$work/built"
-  comm -23 "$work/had" "$work/wanted" | sed "s|.*|$dir/&.narinfo|" | xargs -r rm -f
-  sed -n 's|^URL: ||p' "$dir"/*.narinfo | sort >"$work/files"
-  (cd "$dir" && find nar -type f | sort) | comm -23 - "$work/files" | sed "s|^|$dir/|" | xargs -r rm -f
+  grep -F -f "$work/new" "$work/built" | tr '\n' '\0' | xargs -0 -P "$(nproc)" -I{} bash -euo pipefail -c 'keep "$1"' - {}
+  comm -23 "$work/had" "$work/wanted" | while read -r hash; do
+    rm -f "$dir/$hash.narinfo" "$dir/nar/$hash.nar.zst"
+  done
 fi
 echo "Kept: $(wc -l <"$work/new") new of $(wc -l <"$work/built") built, $(du -sh "$dir" | cut -f1) in all."
 if [ -n "${GITHUB_OUTPUT:-}" ] && [ -s "$work/new" ]; then
