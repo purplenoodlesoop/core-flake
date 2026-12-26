@@ -18,7 +18,8 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 target=".#ci.$SYSTEM.$part"
-options=(--accept-flake-config)
+# A machine that starts empty fetches hundreds of small paths first.
+options=(--accept-flake-config --option max-substitution-jobs 64 --option http-connections 64)
 if [ -e "$dir/nix-cache-info" ]; then
   # Signed by nobody: the directory is as trusted as the checkout.
   options+=(--option extra-substituters "file://$dir?trusted=true&priority=10")
