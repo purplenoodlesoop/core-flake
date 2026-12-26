@@ -68,9 +68,9 @@ jq -r .path "$work/built" | sed "$hashes" | sort | comm -23 - "$work/had" >"$wor
 # Only what is new makes the directory worth saving.
 if [ -s "$work/new" ]; then
   grep -F -f "$work/new" "$work/built" | tr '\n' '\0' | xargs -0 -P "$(nproc)" -I{} bash -euo pipefail -c 'keep "$1"' - {}
-  comm -23 "$work/had" "$work/wanted" | while read -r hash; do
-    rm -f "$dir/$hash.narinfo" "$dir/nar/$hash.nar.zst"
-  done
+  comm -23 "$work/had" "$work/wanted" | sed "s|.*|$dir/&.narinfo|" | xargs -r rm -f
+  sed -n 's|^URL: ||p' "$dir"/*.narinfo | sort >"$work/files"
+  (cd "$dir" && find nar -type f | sort) | comm -23 - "$work/files" | sed "s|^|$dir/|" | xargs -r rm -f
 fi
 echo "Kept: $(wc -l <"$work/new") new of $(wc -l <"$work/built") built, $(du -sh "$dir" | cut -f1) in all."
 if [ -n "${GITHUB_OUTPUT:-}" ] && [ -s "$work/new" ]; then
