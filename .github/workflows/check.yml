@@ -34,12 +34,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
-      # A branch reads its own caches and those of main. A pull request from a fork writes to neither.
+      # A branch reads its own caches and those of main. A pull request from a fork writes to neither. The
+      # name of a part stands in brackets, since a key is found by how it begins.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/built
-          key: built-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: built-${{ matrix.part }}-
+          key: built-[${{ matrix.part }}]-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: built-[${{ matrix.part }}]-
       - id: ci
         run: nix run --accept-flake-config .#ci -- ${{ matrix.part }} ~/built '${{ inputs.parts }}'
       # Also after a failure: the checks that passed need not run again.
@@ -47,4 +48,4 @@ jobs:
         if: ${{ !cancelled() && steps.ci.outputs.new == 'true' }}
         with:
           path: ~/built
-          key: built-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: built-[${{ matrix.part }}]-${{ github.run_id }}-${{ github.run_attempt }}
