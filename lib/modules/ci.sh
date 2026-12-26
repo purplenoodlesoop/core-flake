@@ -37,7 +37,7 @@ nix path-info --accept-flake-config --derivation --recursive "$target" >"$work/c
 
 xargs nix-store --check-validity --print-invalid <"$work/named" | sort >"$work/absent"
 comm -23 "$work/named" "$work/absent" |
-  xargs nix path-info --json --closure-size |
+  xargs nix path-info --json --json-format 1 --closure-size |
   jq -r --argjson most "$most" '
     (.info? // .) | to_entries[]
     | select(.value.deriver != null and (.value.signatures // [] | length) == 0 and .value.closureSize < $most)
