@@ -1,0 +1,50 @@
+# The checks of a project with the module `ci`, each part in a job of its own. From its ci.yml:
+#
+#   jobs:
+#     check:
+#       uses: purplenoodlesoop/core-flake/.github/workflows/check.yml@<commit>
+#       with:
+#         parts: '["rest"]'
+name: check
+
+on:
+  workflow_call:
+    inputs:
+      parts:
+        description: All parts of the project's checks, as a JSON list
+        type: string
+        default: '["rest"]'
+      minutes:
+        description: When a part that stands still is ended
+        type: number
+        default: 15
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.parts) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      # A branch reads its own caches and those of main. A pull request from a fork writes to neither.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/built
+          key: built-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: built-${{ matrix.part }}-
+      - id: ci
+        run: nix run --accept-flake-config .#ci -- ${{ matrix.part }} ~/built '${{ inputs.parts }}'
+      # Also after a failure: the checks that passed need not run again.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() && steps.ci.outputs.new == 'true' }}
+        with:
+          path: ~/built
+          key: built-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}

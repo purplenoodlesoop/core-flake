@@ -32,6 +32,7 @@
         nixosModules = {
           tasks = ./lib/modules/tasks.nix;
           compose = ./lib/modules/compose.nix;
+          ci = ./lib/modules/ci.nix;
         };
         lib = {
           inherit evalFlake;
