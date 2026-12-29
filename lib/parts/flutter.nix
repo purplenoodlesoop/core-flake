@@ -426,7 +426,18 @@ in
     nix run ".#gradle.${name}"
   '';
   gradle = lib.optionalAttrs (has "android") {
-    ${name} = pkgs.writeShellScriptBin "gradle-lock" "exec ${(apkWith null).mitmCache.updateScript}";
+    # Google writes its lists of all versions there are anew every few weeks, so that their hashes would soon
+    # be wrong. Only lint asks for them, and does without.
+    ${name} = pkgs.writeShellScriptBin "gradle-lock" ''
+      set -euo pipefail
+      ${(apkWith null).mitmCache.updateScript}
+      lock=${lib.escapeShellArg "${gradleAt}/deps.json"}
+      ${lib.getExe pkgs.jq} --indent 1 'with_entries(.value |=
+        if type == "object" then
+          with_entries(select(.key | test("(^|/)(group-index|master-index|index/snapshot)$") | not))
+        else . end) | with_entries(select(.value != {}))' "$lock" >"$lock.new"
+      mv "$lock.new" "$lock"
+    '';
   };
   shell = [ flutterSdk ];
 }
