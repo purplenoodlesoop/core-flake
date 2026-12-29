@@ -57,6 +57,7 @@ let
         flutter = ./parts/flutter.nix;
         machine = ./parts/machine.nix;
         check = ./parts/check.nix;
+        job = ./parts/job.nix;
         task = ./parts/task.nix;
         committed = ./parts/committed.nix;
         release = ./parts/release.nix;
@@ -69,6 +70,8 @@ let
         __functor = _: kinds.flutter;
         # `flutter` and `dart` for the tools of a task, on a Mac too.
         sdk = context.flutterSdk;
+        # Android's compilers, for a library that the app brings along.
+        ndk = "${context.android.sdk}/ndk/${context.android.ndkVersion}";
       };
     }
     // {
@@ -103,7 +106,6 @@ let
   reserved = [
     "checks"
     "ci"
-    "default"
     "deps"
     "format"
     "generate"
@@ -149,6 +151,8 @@ let
               # What writes the lock file of what Gradle fetches, for `deps`.
               gradle = { };
               release = null;
+              # Jobs of CI on other machines.
+              elsewhere = { };
             }
             // (
               if part ? corePart then
@@ -184,6 +188,7 @@ let
     );
 
   packages = join "package" (map (part: part.packages) all);
+  elsewhere = join "CI job" (map (part: part.elsewhere) all);
   # Several checks may share one.
   jobs = lib.zipAttrsWith (_: lib.concatLists) (map (part: part.jobs) all);
 
@@ -254,6 +259,8 @@ let
       name = "ci";
       about = "Run a job of CI: ci <job> <directory that keeps what was built> [all jobs, as JSON]";
       tools = [
+        # The one of macOS does not know the functions of this one.
+        pkgs.bash
         pkgs.coreutils
         pkgs.findutils
         pkgs.gnugrep
@@ -274,7 +281,7 @@ in
   inherit checks ci;
   packages =
     packages
-    // lib.optionalAttrs (lib.length (lib.attrNames packages) == 1) {
+    // lib.optionalAttrs (lib.length (lib.attrNames packages) == 1 && !(packages ? default)) {
       default = lib.head (lib.attrValues packages);
     };
   apps = lib.mapAttrs (_: command: {
@@ -304,7 +311,10 @@ in
     };
 
   # For the workflow, which is written from the names alone.
-  jobNames = lib.naturalSort ([ "checks" ] ++ lib.attrNames jobs);
+  jobNames = lib.naturalSort (
+    [ "checks" ] ++ lib.subtractLists (lib.attrNames elsewhere) (lib.attrNames jobs)
+  );
+  inherit elsewhere;
   releases = lib.mapAttrs (_: part: part.release) (
     lib.filterAttrs (_: part: part.release != null) made
   );

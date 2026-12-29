@@ -18,6 +18,12 @@ settings@{
   installed ? "ordinary",
   # Checks that take long, by the job of CI that is to run them.
   jobs ? { },
+  # The release tests that no job is named for are spread over so many jobs, and those of the modules
+  # in `long` begin one each.
+  releaseJobs ? 1,
+  long ? [ ],
+  # "linux" or "darwin", where some modules compile only there. The programs are built anywhere.
+  testedOn ? null,
   ...
 }:
 name:
@@ -28,6 +34,9 @@ let
       "types"
       "installed"
       "jobs"
+      "releaseJobs"
+      "long"
+      "testedOn"
     ]
     // {
       systems = [ system ];
@@ -58,7 +67,7 @@ let
 
   # The modules that have tests, by the names of their checks: Core.Rules, Core.Rules.some-test,
   # Core.Rules-other.
-  tested = lib.unique (
+  modules = lib.unique (
     map (
       check:
       lib.concatStringsSep "." (
@@ -74,8 +83,40 @@ let
       lib.nameValuePair "release-${module}" (
         lib.getAttrFromPath (lib.splitString "." module) project.legacyPackages.${system}.test.release
       )
-    ) tested
+    ) modules
   );
+
+  isTested =
+    testedOn == null
+    || (
+      if
+        lib.elem testedOn [
+          "darwin"
+          "linux"
+        ]
+      then
+        lib.hasSuffix "-${testedOn}" system
+      else
+        throw "core-flake: `testedOn` of `${name}` is \"${testedOn}\", and may be \"darwin\" or \"linux\""
+    );
+
+  spread =
+    let
+      first = map (module: "release-${module}") long;
+      left = lib.subtractLists elsewhere (lib.attrNames releaseTests);
+      inOrder = lib.intersectLists left first ++ lib.subtractLists first left;
+    in
+    if releaseJobs == 1 then
+      { "${name}-release" = left; }
+    else
+      lib.listToAttrs (
+        lib.genList (
+          part:
+          lib.nameValuePair "${name}-release-${toString (part + 1)}" (
+            lib.concatLists (lib.imap0 (at: check: lib.optional (lib.mod at releaseJobs == part) check) inOrder)
+          )
+        ) releaseJobs
+      );
 
   prefixed = lib.mapAttrs' (check: lib.nameValuePair "${name}-${check}");
   elsewhere = lib.concatLists (lib.attrValues jobs);
@@ -90,20 +131,23 @@ in
 {
   value = (if installs then whole else { }) // {
     programs = each;
+    # The everyday builds, whatever is installed.
+    ordinary = builtins.intersectAttrs each programs;
   };
   packages = lib.optionalAttrs installs { ${name} = whole; };
   checks =
     lib.optionalAttrs installs { ${name} = whole; }
     # The format of the whole tree is a check of its own.
-    // prefixed (removeAttrs checks [ "format" ] // lib.optionalAttrs release releaseTests);
-  jobs =
-    lib.mapAttrs (_: map (check: "${name}-${check}")) jobs
-    # Each is a build of a whole program.
-    // lib.optionalAttrs release {
-      "${name}-release" = map (check: "${name}-${check}") (
-        lib.subtractLists elsewhere (lib.attrNames releaseTests)
-      );
-    };
+    // lib.optionalAttrs isTested (
+      prefixed (removeAttrs checks [ "format" ] // lib.optionalAttrs release releaseTests)
+    );
+  jobs = lib.optionalAttrs isTested (
+    lib.mapAttrs (_: map (check: "${name}-${check}")) (
+      jobs
+      # Each is a build of a whole program.
+      // lib.optionalAttrs release spread
+    )
+  );
   generated = lib.optional (messages != null) {
     path = relative src;
     committed-as = lib.fileset.toSource {

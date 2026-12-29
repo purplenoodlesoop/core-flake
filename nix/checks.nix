@@ -98,6 +98,20 @@ let
           )
         ];
       };
+      "a system that no part is tested on" = refuses {
+        parts = [
+          (
+            { kelp, ... }:
+            {
+              some = kelp {
+                src = ../example/server;
+                main = "Main";
+                testedOn = "windows";
+              };
+            }
+          )
+        ];
+      };
       "an output that follows from the parts" = refuses {
         parts = [ some ];
         flake.packages = { };
@@ -134,6 +148,12 @@ let
             "app-apk"
             "checks"
           ];
+          elsewhere = {
+            mac = {
+              machine = "macos-15";
+              runs = [ "test" ];
+            };
+          };
           releases = {
             latest.on = "main";
             version = {
@@ -226,7 +246,13 @@ checksOf "example" example
       mkdir -p .github/workflows
       cp ${../.github/workflows}/*.yml .github/workflows
       cp ${workflow { }} .github/workflows/made.yml
-      cp ${workflow { runner = "own"; }} .github/workflows/made-own.yml
+      cp ${
+        workflow {
+          runner = "own";
+          branch = "trunk";
+          branches = [ "try-*" ];
+        }
+      } .github/workflows/made-own.yml
       actionlint .github/workflows/*.yml
     '';
   };

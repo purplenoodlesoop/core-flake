@@ -7,6 +7,7 @@
   task,
   committed,
   release,
+  job,
   parts,
   pkgs,
   inputs,
@@ -69,6 +70,16 @@
     about = "Show how full the battery is";
     on = "darwin";
     run = "pmset -g batt";
+  };
+
+  # The program and its tests on a Mac too, and then a command there.
+  mac = job {
+    system = "aarch64-darwin";
+    checks = [
+      "greeter"
+      "greets"
+    ];
+    runs = [ "battery" ];
   };
 
   names = committed {

@@ -20,7 +20,8 @@
   targets ? [ ],
   # A contract, `parts.contract` or a folder of .proto files. Its code is lib/gen, never committed.
   messages ? null,
-  # What is laid into the app before it is built, by its place there.
+  # What is laid into the app before it is built, by its place there. What lies in the folder of a
+  # platform is for that one alone.
   files ? { },
   # Packages of pub that need a change: a script that runs in the package, by its name.
   patches ? { },
@@ -48,6 +49,16 @@ let
   lockJson = src + "/pubspec.lock.json";
   lock = lib.importJSON lockJson;
 
+  platforms = [
+    "android"
+    "ios"
+    "linux"
+    "macos"
+    "web"
+    "windows"
+  ];
+  platformOf = path: lib.findFirst (platform: lib.hasPrefix "${platform}/" path) null platforms;
+
   # Its bindings and its files, for every build and, by `generate`, for the working tree.
   laid =
     files
@@ -59,7 +70,7 @@ let
       };
     };
 
-  # The same for the working tree, for tasks that build there.
+  # The same for the working tree, for tasks that build there. An APK never is.
   lay = command {
     name = "lay-${name}";
     about = "Lay the bindings and files of ${name} into the tree";
@@ -73,7 +84,7 @@ let
         mkdir -p "$(dirname ${lib.escapeShellArg path})"
         cp -rL ${file} ${lib.escapeShellArg path}
         chmod -R u+w ${lib.escapeShellArg path}
-      '') laid
+      '') (lib.filterAttrs (path: _: platformOf path != "android") laid)
     );
   };
 
@@ -81,13 +92,7 @@ let
   sourceFor =
     target:
     let
-      others = lib.remove target [
-        "android"
-        "ios"
-        "linux"
-        "macos"
-        "web"
-        "windows"
+      others = lib.remove target platforms ++ [
         ".dart_tool"
         "build"
       ];
@@ -104,17 +109,27 @@ let
       cp -r ${tree} "$out"
       chmod -R u+w "$out"
       ${lib.concatStrings (
-        lib.mapAttrsToList (
-          path: file:
-          let
-            into = "\"$out\"/${lib.escapeShellArg path}";
-          in
-          ''
-            rm -rf ${into}
-            mkdir -p "$(dirname ${into})"
-            cp -r ${file} ${into}
-          ''
-        ) laid
+        lib.mapAttrsToList
+          (
+            path: file:
+            let
+              into = "\"$out\"/${lib.escapeShellArg path}";
+            in
+            ''
+              rm -rf ${into}
+              mkdir -p "$(dirname ${into})"
+              cp -r ${file} ${into}
+            ''
+          )
+          (
+            lib.filterAttrs (
+              path: _:
+              lib.elem (platformOf path) [
+                null
+                target
+              ]
+            ) laid
+          )
       )}
     '';
 
@@ -153,6 +168,13 @@ let
     src = sourceFor null;
     # The one that needs no desktop, so that it is the same on Linux and on a Mac.
     targetFlutterPlatform = "web";
+    # Packages may compile a library for the machine that runs the tests, and ask Xcode for its SDK. Dart
+    # lets hardly a variable through to them, so that the answer has to be in the program.
+    nativeBuildInputs = lib.optional pkgs.stdenv.hostPlatform.isDarwin (
+      pkgs.writeShellScriptBin "xcrun" ''
+        DEVELOPER_DIR=${pkgs.apple-sdk} exec ${pkgs.xcbuild.xcrun}/bin/xcrun "$@"
+      ''
+    );
     buildPhase = ''
       runHook preBuild
       ${lib.optionalString (libraries != [ ]) ''

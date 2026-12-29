@@ -65,7 +65,7 @@ project with two Kelp parts the part's name comes first.
 | `nixos` | The project's module for NixOS, which becomes `nixosModules.default` |
 | `home` | The one for home-manager, `homeManagerModules.default` |
 | `format` | Formatters of languages that no part brings: `pkgs: { haskell = { files = "*.hs"; run = "fourmolu --mode inplace"; tools = [ pkgs.fourmolu ]; }; }` |
-| `ci` | `{ }` for GitHub's machines, `{ runner = "name"; }` for the project's own, `null` for no workflow. `branch` is the one that is checked and released from, if it is not `main` |
+| `ci` | `{ }` for GitHub's machines, `{ runner = "name"; }` for the project's own, `null` for no workflow. `branch` is the one that is checked and released from,if it is not `main`, and `branches` has patterns of others that are checked |
 | `systems` | aarch64-darwin, aarch64-linux and x86_64-linux, unless it says otherwise |
 | `flake` | What else a flake may say: `lib`, `templates` |
 
@@ -94,8 +94,10 @@ Programs in Kelp. Every setting not named here goes to
 | `types` | The file that names types of the project for the messages |
 | `installed` | `"ordinary"`, or `"release"`: the kind of build that is installed. Release builds are then tested too, in the job `name-release` |
 | `jobs` | `{ job = [ "check" ]; }`: checks that take long, in a job of their own |
+| `releaseJobs`, `long` | Over how many jobs the other release tests are spread, and the modules whose tests begin one each |
+| `testedOn` | `"linux"` or `"darwin"`, where some modules compile only there. The programs are built anywhere |
 
-`parts.name.programs` has each program by its name.
+`parts.name.programs` has each program by its name, and `parts.name.ordinary` their everyday builds.
 
 ### `flutter { src; targets; }`
 
@@ -111,7 +113,7 @@ An app, or without `targets` a package. The check `name` is its format, analysis
 | | |
 |---|---|
 | `messages` | A contract, whose code for Dart is laid into `lib/gen` and not committed |
-| `files` | `{ "place/in/app" = file; }`, laid into the app before each build |
+| `files` | `{ "place/in/app" = file; }`, laid into the app before each build. What lies in a platform's folder is for that one alone |
 | `patches` | `{ package = "script"; }`: packages of pub that need a change |
 | `defines` | What the code reads with `String.fromEnvironment` |
 | `libraries` | C libraries that the app and its tests load |
@@ -119,7 +121,8 @@ An app, or without `targets` a package. The check `name` is its format, analysis
 `pubspec.lock.json` and `android/deps.json` are the lock files that Nix reads, and `deps` writes both. The
 first `android/deps.json` is `{}`. A task that needs Flutter in the working tree has `flutter.sdk` among its
 `tools`, which on a Mac is a copy that Xcode's build may write to, and `parts.name.lay`, whose program `lay-name`
-puts the bindings and `files` there.
+puts the bindings and `files` there. For what Xcode is asked directly, `flutter-root` prints where that copy is.
+`flutter.ndk` has Android's compilers, for a library that the app brings along.
 
 ### `machine { nodes; testScript; }`
 
@@ -137,6 +140,12 @@ A command for people, `nix run .#name`. It starts at the root of the project, st
 PATH; where the caller stood is `$OLDPWD`. A task that uses another has it among its `tools`: `parts.other`.
 With `on = "darwin"` or `"linux"` it refuses elsewhere and says why.
 
+### `job { system; }`
+
+A job of CI on a machine of another kind, since all else is checked on x86_64-linux. It builds the `checks` and
+then runs the commands in `runs`, by their names: `job { system = "aarch64-darwin"; runs = [ "test" ]; }`.
+`machine` is what `runs-on` says, where one of GitHub's usual machines will not do.
+
 ### `committed { "path" = file; }`
 
 Files that are made and also committed. `generate` writes them, and the check `generated` compares them.
@@ -145,7 +154,8 @@ Files that are made and also committed. `generate` writes them, and the check `g
 
 What is published on GitHub, by its name there. With `on = "main"`, which is the default, the release `name`
 always has what was built from the newest commit, and nothing happens when what its files are made
-of did not change. With `on = "tag"` each tag `v...` gets a release with the files of every system.
+of did not change. With `on = "tag"` each tag `v...` gets a release with the files of every system, an early
+one if the tag has a hyphen.
 
 An APK is signed when it is published and has the time of the commit as its number. The key is a folder
 that `SIGNING` names, with `keystore.jks` and `password`. On GitHub it is made of the secrets

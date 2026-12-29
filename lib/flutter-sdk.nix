@@ -40,10 +40,13 @@ in
 if pkgs.stdenv.hostPlatform.isDarwin then
   pkgs.symlinkJoin {
     name = "flutter-${flutter.version}";
-    paths = map through [
-      "flutter"
-      "dart"
-    ];
+    paths =
+      map through [
+        "flutter"
+        "dart"
+      ]
+      # For what Xcode is asked without Flutter: FLUTTER_ROOT=$(flutter-root).
+      ++ [ prepare ];
   }
 else
   flutter

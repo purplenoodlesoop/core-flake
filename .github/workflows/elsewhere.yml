@@ -1,0 +1,55 @@
+# One job of a project on a machine of another kind. The ci.yml that `nix run .#generate` writes calls it.
+name: elsewhere
+
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: The job's name among the parts of the project
+        type: string
+        required: true
+      machine:
+        description: What `runs-on` says
+        type: string
+        required: true
+      runs:
+        description: The commands that it runs after its checks, as a JSON list
+        type: string
+        default: "[]"
+      minutes:
+        description: When a job that stands still is ended
+        type: number
+        default: 45
+
+permissions:
+  contents: read
+
+jobs:
+  job:
+    name: ${{ inputs.machine }}
+    runs-on: ${{ inputs.machine }}
+    timeout-minutes: ${{ inputs.minutes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      # As in check.yml.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/built
+          key: built-[${{ inputs.name }}]-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: built-[${{ inputs.name }}]-
+      - id: ci
+        run: nix run --accept-flake-config .#ci -- ${{ inputs.name }} ~/built
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() && steps.ci.outputs.new == 'true' }}
+        with:
+          path: ~/built
+          key: built-[${{ inputs.name }}]-${{ github.run_id }}-${{ github.run_attempt }}
+      - env:
+          RUNS: ${{ inputs.runs }}
+        run: |
+          for command in $(jq -r '.[]' <<<"$RUNS"); do
+            echo "::group::$command"
+            nix run --accept-flake-config ".#$command" </dev/null
+            echo "::endgroup::"
+          done

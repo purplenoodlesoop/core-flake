@@ -25,6 +25,7 @@ case "$1 $2" in
       case $1 in
         */*) cp "$1" "$GITHUB/files/" ;;
         --notes) echo "$2" >"$GITHUB/note" ;;
+        --prerelease) touch "$GITHUB/early" ;;
       esac
       shift
     done
@@ -82,6 +83,10 @@ bash "$script" files collected
 echo mac >collected/mac.txt
 ON=tag GITHUB_REF_NAME=v1 bash "$script" publish collected
 [ "$(ls "$GITHUB/files" | tr '\n' ' ')" = "SHA256SUMS mac.txt other.txt " ]
+[ ! -e "$GITHUB/early" ]
+rm -r "$GITHUB/files"
+ON=tag GITHUB_REF_NAME=v2-beta bash "$script" publish collected
+[ -e "$GITHUB/early" ]
 (cd "$GITHUB/files" && sha256sum --check SHA256SUMS)
 rm -r "$GITHUB"/files "$GITHUB"/note
 

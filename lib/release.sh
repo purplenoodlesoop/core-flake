@@ -60,8 +60,11 @@ publish() {
   if [ "$ON" = main ]; then
     replace "$1"
   else
-    (cd "$1" && sha256sum -- * >../SHA256SUMS && mv ../SHA256SUMS .)
-    gh release create "${GITHUB_REF_NAME:?the tag}" "$1"/* --verify-tag --generate-notes
+    (cd "$1" && rm -f SHA256SUMS && sha256sum -- * >../SHA256SUMS && mv ../SHA256SUMS .)
+    # As in v1.2.0-beta.
+    local early=()
+    case ${GITHUB_REF_NAME:?the tag} in *-*) early=(--prerelease) ;; esac
+    gh release create "$GITHUB_REF_NAME" "$1"/* --verify-tag --generate-notes "${early[@]}"
   fi
 }
 

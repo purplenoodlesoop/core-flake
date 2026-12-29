@@ -11,6 +11,8 @@
   runner ? null,
   # Each of its commits is checked, and released from.
   branch ? "main",
+  # Patterns for other branches, each push of which is checked too.
+  branches ? [ ],
 }:
 let
   json = value: "'${builtins.toJSON value}'";
@@ -26,6 +28,17 @@ let
 
   linux = each.x86_64-linux;
   onTag = release: release.on == "tag";
+  listed = names: "[${lib.concatStringsSep ", " names}]";
+
+  elsewhereJob = name: job: ''
+
+    ${name}:
+      uses: ${called "elsewhere"}
+      with:
+        name: ${name}
+        machine: ${job.machine}
+        runs: ${json job.runs}
+  '';
 
   releaseJob =
     name: release:
@@ -39,7 +52,7 @@ let
     ''
 
       ${name}:
-        needs: check
+        needs: ${listed ([ "check" ] ++ lib.attrNames linux.elsewhere)}
         if: github.event_name == 'push' && ${
           if onTag release then
             "startsWith(github.ref, 'refs/tags/v')"
@@ -65,7 +78,9 @@ in
 
   on:
     push:
-      branches: [${branch}]${lib.optionalString (lib.any onTag (lib.attrValues linux.releases)) "\n    tags: [v*]"}
+      branches: ${
+        listed ([ branch ] ++ map (pattern: "\"${pattern}\"") branches)
+      }${lib.optionalString (lib.any onTag (lib.attrValues linux.releases)) "\n    tags: [v*]"}
     pull_request:
     workflow_dispatch:
 
@@ -86,4 +101,10 @@ in
           lib.optionalString (lib.any (lib.hasSuffix "-apk") linux.jobNames) "\n      minutes: 45"
         }${withRunner "      "}
 ''
-+ indent (lib.splitString "\n" (lib.concatStrings (lib.mapAttrsToList releaseJob linux.releases)))
++ indent (
+  lib.splitString "\n" (
+    lib.concatStrings (
+      lib.mapAttrsToList elsewhereJob linux.elsewhere ++ lib.mapAttrsToList releaseJob linux.releases
+    )
+  )
+)

@@ -21,7 +21,8 @@ in
   # Formatters of languages that no part brings: pkgs: { name = { files; run; tools; }; }.
   format ? _: { },
   # {} for GitHub's machines, { runner = "name"; } for one of the project's own, null for no workflow.
-  # With { branch = "name"; } it is about another branch than main.
+  # With { branch = "name"; } it is about another branch than main, and { branches = [ "pattern" ]; }
+  # are more of them that are checked.
   ci ? { },
   systems ? [
     "aarch64-darwin"
