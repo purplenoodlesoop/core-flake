@@ -4,7 +4,7 @@
 #   release.sh files <folder>     only build and sign this system's files
 #   release.sh publish <folder>   only publish what lies there, from any system
 #
-# RELEASE is the part's name, ON "main" or "tag", and MADE what the files are made of.
+# RELEASE is the part's name, ON "main", "tag" or "hand", and MADE what the files are made of.
 set -euo pipefail
 
 sign() {
@@ -45,9 +45,12 @@ replace() {
 made of $MADE"
   if gh release view "$RELEASE" >/dev/null 2>&1; then
     gh release upload "$RELEASE" "$1"/* --clobber
-    gh release view "$RELEASE" --json assets --jq '.assets[].name' | while read -r old; do
-      [ -e "$1/$old" ] || gh release delete-asset "$RELEASE" "$old" --yes
-    done
+    # Whoever publishes by hand may have put more there by hand.
+    if [ "$ON" = main ]; then
+      gh release view "$RELEASE" --json assets --jq '.assets[].name' | while read -r old; do
+        [ -e "$1/$old" ] || gh release delete-asset "$RELEASE" "$old" --yes
+      done
+    fi
     gh api --method PATCH "repos/{owner}/{repo}/git/refs/tags/$RELEASE" -f sha="$(commit)" -F force=true --silent
     gh release edit "$RELEASE" --notes "$notes"
   else
@@ -57,7 +60,7 @@ made of $MADE"
 
 publish() {
   : "${GH_TOKEN:?$RELEASE needs GH_TOKEN, which may write to the repository}"
-  if [ "$ON" = main ]; then
+  if [ "$ON" != tag ]; then
     replace "$1"
   else
     (cd "$1" && rm -f SHA256SUMS && sha256sum -- * >../SHA256SUMS && mv ../SHA256SUMS .)
@@ -69,7 +72,7 @@ publish() {
 }
 
 needless() {
-  [ "$ON" = main ] || return 1
+  [ "$ON" != tag ] || return 1
   if [ "$(gh release view "$RELEASE" --json body --jq .body 2>/dev/null | grep '^made of ' || true)" = "made of $MADE" ]; then
     echo "$RELEASE is made of the same as before: nothing to publish."
   elif [ -n "${GITHUB_SHA:-}" ] && [ "$(gh api 'repos/{owner}/{repo}/commits/'"${GITHUB_REF_NAME:-main}" --jq .sha)" != "$GITHUB_SHA" ]; then

@@ -76,6 +76,13 @@ bash "$script"
 grep -x "made of two" "$GITHUB/note"
 grep -x "sha=second.*" "$GITHUB/tag"
 
+# By hand, the others stay, and the same is not published again either.
+export MADE=by-hand
+echo text >"$GITHUB/files/notes.txt"
+ON=hand bash "$script"
+[ "$(ls "$GITHUB/files" | tr '\n' ' ')" = "notes.txt other.txt " ]
+ON=hand bash "$script" | grep "nothing to publish"
+
 # The files of a tag, from two systems.
 rm -r "$GITHUB/files" "$GITHUB/note"
 mkdir collected

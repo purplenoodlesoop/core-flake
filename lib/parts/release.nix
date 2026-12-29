@@ -2,7 +2,8 @@
 #
 # On "main" the release called `name` always has what was built from the newest commit. On a "tag" each
 # tag `v...` gets a release of its own, with the files of every system that has some. By "hand" it is as on
-# "main", and no job of CI publishes it, for a project that keeps its key away from GitHub.
+# "main", except that no job of CI publishes it, for a project that keeps its key away from GitHub, and that
+# other files in the release stay.
 {
   lib,
   pkgs,
@@ -48,7 +49,7 @@ in
         pkgs.gnugrep
       ];
       run = ''
-        export RELEASE=${name} ON=${if on == "tag" then "tag" else "main"} MADE=${made}
+        export RELEASE=${name} ON=${on} MADE=${made}
         exec ${pkgs.bash}/bin/bash ${../release.sh} "$@"
       '';
     };

@@ -158,7 +158,7 @@ What is published on GitHub, by its name there. With `on = "main"`, which is the
 always has what was built from the newest commit, and nothing happens when what its files are made
 of did not change. With `on = "tag"` each tag `v...` gets a release with the files of every system, an early
 one if the tag has a hyphen. With `on = "hand"` it is as on main, but CI has no job for it: whoever holds the
-key runs `nix run .#name`.
+key runs `nix run .#name`, and what else was put into the release stays there.
 
 An APK is signed when it is published and has the time of the commit as its number. The key is a folder
 that `SIGNING` names, with `keystore.jks` and `password`. On GitHub it is made of the secrets
