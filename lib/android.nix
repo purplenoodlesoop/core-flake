@@ -13,31 +13,56 @@ let
     };
   };
 
+  # patchelf 0.19.2 breaks the ninja of Android's cmake (NixOS/nixpkgs#577387), so an older one adapts
+  # the packages where nixpkgs has that one.
+  compose =
+    if androidPkgs.patchelf.version != "0.19.2" then
+      androidPkgs.androidenv.composeAndroidPackages
+    else
+      androidPkgs.androidenv.composeAndroidPackages.override {
+        callPackage = androidPkgs.newScope {
+          autoPatchelfHook = androidPkgs.makeSetupHook {
+            name = "auto-patchelf-hook-with-older-patchelf";
+            propagatedBuildInputs = [
+              (androidPkgs.patchelf.overrideAttrs (
+                after: _: {
+                  version = "0.15.2";
+                  src = androidPkgs.fetchurl {
+                    url = "https://github.com/NixOS/patchelf/releases/download/${after.version}/patchelf-${after.version}.tar.bz2";
+                    hash = "sha256-F3RfVkFZyOIo/EEtplogSLhGxLa0Igt3y/IkFuAvLXw=";
+                  };
+                }
+              ))
+              androidPkgs.autoPatchelfHook
+            ];
+          } (androidPkgs.writeText "nothing.sh" "");
+        };
+      };
+
   # What the pinned Flutter asks for (`ndkVersion` and `compileSdkVersion` in its
   # FlutterExtension.kt), and the older and newer platforms that plugins are compiled against. The SDK
   # is read-only, so that what is not here cannot be fetched later.
   ndkVersion = "28.2.13676358";
   buildTools = "36.0.0";
-  sdk = "${
-    (androidPkgs.androidenv.composeAndroidPackages {
-      platformVersions = [
-        "34"
-        "35"
-        "36"
-        "37.0"
-      ];
-      buildToolsVersions = [
-        "35.0.0"
-        buildTools
-      ];
-      includeNDK = true;
-      ndkVersions = [ ndkVersion ];
-      includeCmake = true;
-      cmakeVersions = [ "3.22.1" ];
-      includeEmulator = false;
-      includeSystemImages = false;
-    }).androidsdk
-  }/libexec/android-sdk";
+  composed = compose {
+    platformVersions = [
+      "34"
+      "35"
+      "36"
+      "37.0"
+    ];
+    buildToolsVersions = [
+      "35.0.0"
+      buildTools
+    ];
+    includeNDK = true;
+    ndkVersions = [ ndkVersion ];
+    includeCmake = true;
+    cmakeVersions = [ "3.22.1" ];
+    includeEmulator = false;
+    includeSystemImages = false;
+  };
+  sdk = "${composed.androidsdk}/libexec/android-sdk";
 
   jdk = pkgs.jdk17;
   gradle = pkgs.gradle_9;
@@ -85,7 +110,12 @@ let
     '';
 in
 {
-  inherit sdk ndkVersion jdk;
+  inherit
+    composed
+    sdk
+    ndkVersion
+    jdk
+    ;
 
   apk =
     {
