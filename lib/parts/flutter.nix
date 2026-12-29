@@ -238,7 +238,11 @@ let
       ]
       ++ lib.optional pkgs.stdenv.hostPlatform.isDarwin (
         pkgs.writeShellScriptBin "xcrun" ''
-          DEVELOPER_DIR=${pkgs.apple-sdk} exec ${pkgs.xcbuild.xcrun}/bin/xcrun "$@"
+          export DEVELOPER_DIR=${pkgs.apple-sdk}
+          ${pkgs.xcbuild.xcrun}/bin/xcrun "$@" && exit
+          # Packages that also ask for the SDK of iOS know that it is not there by Apple's status and words.
+          echo "xcrun: error: SDK cannot be located" >&2
+          exit 1
         ''
       );
       buildPhase = ''
