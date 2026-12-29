@@ -240,7 +240,7 @@ in
             else
               ''
                 # Only the app's own folder may be written to from the start.
-                chmod -R u+w "$NIX_BUILD_TOP/source"
+                chmod -R u+w ./${lib.concatMapStrings (_: "../") (lib.tail (lib.splitString "/" source.sourceRoot))}
                 version=$(sed -n 's/^version: *//p' pubspec.yaml)
                 printf '%s\n' "flutter.sdk=${flutter}" "sdk.dir=${sdk}" "flutter.versionName=''${version%+*}" \
                   flutter.versionCode=${
