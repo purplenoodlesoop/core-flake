@@ -1,0 +1,86 @@
+# Publishes a release of a project. The ci.yml that `nix run .#generate` writes calls it.
+name: release
+
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: The release's name among the parts of the project
+        type: string
+        required: true
+      systems:
+        description: The systems that have files for it, as a JSON list
+        type: string
+        default: '["x86_64-linux"]'
+      runner:
+        description: The label of the project's own machine, which has Nix; GitHub's when it is empty
+        type: string
+        default: ""
+    secrets:
+      SIGNING_KEYSTORE:
+        description: The keystore with the one key that signs an APK, in base64
+        required: false
+      SIGNING_PASSWORD:
+        description: The password of the keystore and of the key
+        required: false
+
+permissions:
+  contents: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  files:
+    name: ${{ matrix.system }}
+    strategy:
+      matrix:
+        system: ${{ fromJSON(inputs.systems) }}
+    runs-on: >-
+      ${{ inputs.runner && matrix.system == 'x86_64-linux' && fromJSON(format('["self-hosted", "{0}"]', inputs.runner))
+      || fromJSON('{"x86_64-linux": "ubuntu-24.04", "aarch64-linux": "ubuntu-24.04-arm", "aarch64-darwin": "macos-15"}')[matrix.system] }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The Android SDK of Nix needs the room.
+      - if: ${{ !inputs.runner && matrix.system == 'x86_64-linux' }}
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache
+      - if: ${{ !inputs.runner || matrix.system != 'x86_64-linux' }}
+        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - name: Put the key where SIGNING says
+        env:
+          KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
+          PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            SIGNING=$(mktemp -d "$RUNNER_TEMP/signing.XXXXXX")
+            printf %s "$KEYSTORE" | base64 --decode >"$SIGNING/keystore.jks"
+            printf %s "$PASSWORD" >"$SIGNING/password"
+            echo "SIGNING=$SIGNING" >>"$GITHUB_ENV"
+          fi
+      # One system publishes what it built by itself; the files of several are collected first.
+      - if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        run: nix run --accept-flake-config '.#${{ inputs.name }}'
+      - if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        run: nix run --accept-flake-config '.#${{ inputs.name }}' -- files "$RUNNER_TEMP/files"
+      - if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: files-${{ matrix.system }}
+          path: ${{ runner.temp }}/files
+          if-no-files-found: error
+      - if: ${{ always() && inputs.runner }}
+        run: rm -rf "${SIGNING:-$RUNNER_TEMP/none}"
+
+  publish:
+    needs: files
+    if: ${{ startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: files-*
+          path: ${{ runner.temp }}/files
+          merge-multiple: true
+      - run: nix run --accept-flake-config '.#${{ inputs.name }}' -- publish "$RUNNER_TEMP/files"

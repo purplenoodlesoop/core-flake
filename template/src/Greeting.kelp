@@ -1,0 +1,6 @@
+String greeting(Option<String> name) {
+  match name {
+    Some(person) -> "Hello, ${person}!",
+    None -> "Hello!"
+  }
+}

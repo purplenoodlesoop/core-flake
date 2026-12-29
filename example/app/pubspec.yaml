@@ -1,0 +1,21 @@
+name: greeter
+description: Greets somebody.
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  fixnum: ^1.1.1
+  flutter:
+    sdk: flutter
+  protobuf: ^6.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  assets:
+    - assets/names.txt

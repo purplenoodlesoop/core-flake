@@ -1,0 +1,6 @@
+analyzer:
+  exclude:
+    - lib/gen/**
+    - build/**
+    - android/**
+    - web/**

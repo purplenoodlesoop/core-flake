@@ -1,0 +1,8 @@
+syntax = "proto3";
+
+package greeting.v1;
+
+// Whom to greet.
+message Greeting {
+  string name = 1;
+}

@@ -1,10 +1,5 @@
-# The checks of a project with the module `ci`, each part in a job of its own. From its ci.yml:
-#
-#   jobs:
-#     check:
-#       uses: purplenoodlesoop/core-flake/.github/workflows/check.yml@<commit>
-#       with:
-#         parts: '["rest"]'
+# The checks of a project, each part in a job of its own. The ci.yml that `nix run .#generate` writes
+# calls it, and so does that of a project with the module `ci`.
 name: check
 
 on:
@@ -18,6 +13,10 @@ on:
         description: When a part that stands still is ended
         type: number
         default: 15
+      runner:
+        description: The label of the project's own machine, which has Nix; GitHub's when it is empty
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -25,7 +24,9 @@ permissions:
 jobs:
   check:
     name: ${{ matrix.part }}
-    runs-on: ubuntu-24.04
+    # Its own machine runs nothing from a fork.
+    if: ${{ !inputs.runner || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ${{ inputs.runner && fromJSON(format('["self-hosted", "{0}"]', inputs.runner)) || 'ubuntu-24.04' }}
     timeout-minutes: ${{ inputs.minutes }}
     strategy:
       fail-fast: false
@@ -33,19 +34,28 @@ jobs:
         part: ${{ fromJSON(inputs.parts) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      # The Android SDK of Nix needs the room.
+      - if: ${{ !inputs.runner && endsWith(matrix.part, '-apk') }}
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache
+      # The store of its own machine keeps what was built.
+      - if: ${{ inputs.runner }}
+        run: nix build --accept-flake-config --keep-going --no-link --print-build-logs '.#ci.x86_64-linux.${{ matrix.part }}'
+      - if: ${{ !inputs.runner }}
+        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
       # A branch reads its own caches and those of main. A pull request from a fork writes to neither. The
       # name of a part stands in brackets, since a key is found by how it begins.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - if: ${{ !inputs.runner }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/built
           key: built-[${{ matrix.part }}]-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: built-[${{ matrix.part }}]-
       - id: ci
+        if: ${{ !inputs.runner }}
         run: nix run --accept-flake-config .#ci -- ${{ matrix.part }} ~/built '${{ inputs.parts }}'
       # Also after a failure: the checks that passed need not run again.
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ !cancelled() && steps.ci.outputs.new == 'true' }}
+        if: ${{ !cancelled() && !inputs.runner && steps.ci.outputs.new == 'true' }}
         with:
           path: ~/built
           key: built-[${{ matrix.part }}]-${{ github.run_id }}-${{ github.run_attempt }}

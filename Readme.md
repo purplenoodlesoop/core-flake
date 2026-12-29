@@ -1,26 +1,180 @@
 # core-flake
 
-## Creating from a template 
+You say what a project consists of: a contract, a program in Kelp, an app in Flutter, a machine test, a
+command. Its packages, checks, formatting, generated code, lock files, CI and releases follow from that.
+
+```nix
+{
+  inputs.core-flake.url = "github:purplenoodlesoop/core-flake";
+
+  outputs =
+    inputs:
+    inputs.core-flake.lib.project {
+      inherit inputs;
+      parts = [ ./nix/greeter.nix ];
+    };
+}
+```
+
+```nix
+# nix/greeter.nix
+{ proto, kelp, flutter, parts, ... }:
+{
+  contract = proto { src = ../proto; };
+
+  greeter = kelp {
+    src = ../server;
+    main = "Main";
+    messages = parts.contract;
+  };
+
+  app = flutter {
+    src = ../app;
+    targets = [ "android" "web" ];
+    messages = parts.contract;
+  };
+}
+```
+
+A file of parts is a function from what it uses to the parts it has. The name on the left is the name
+everywhere: the package, the check, the command, the job of CI. A new project with one Kelp program:
+`nix flake init -t github:purplenoodlesoop/core-flake`. Every kind of part stands once in
+[`example/`](./example).
+
+## Commands, the same in every project
+
+| | |
+|---|---|
+| `nix build .#name`, `nix run .#name` | One part |
+| `nix flake check` | Everything |
+| `nix fmt` | Formats every language of the project |
+| `nix run .#generate` | Writes all generated files into the tree |
+| `nix run .#deps` | Brings the lock files up to date: Go's, Dart's, Gradle's. `-- name` does one part |
+| `nix develop` | The tools, without the tasks |
+| `nix flake show` | What there is, the commands with their description |
+
+Kelp's own commands are where its guide says: `.#check`, `.#test.<Module>`, `.#doc`, `.#bench.<Module>`. In a
+project with two Kelp parts the part's name comes first.
+
+## The project
+
+| Setting | |
+|---|---|
+| `inputs` | The flake's inputs, with `self` |
+| `parts` | Files of parts |
+| `nixos` | The project's module for NixOS, which becomes `nixosModules.default` |
+| `home` | The one for home-manager, `homeManagerModules.default` |
+| `format` | Formatters of languages that no part brings: `pkgs: { haskell = { files = "*.hs"; run = "fourmolu --mode inplace"; tools = [ pkgs.fourmolu ]; }; }` |
+| `ci` | `{ }` for GitHub's machines, `{ runner = "name"; }` for the project's own, `null` for no workflow |
+| `systems` | aarch64-darwin, aarch64-linux and x86_64-linux, unless it says otherwise |
+| `flake` | What else a flake may say: `lib`, `templates` |
+
+A module is a file `own: { config, lib, pkgs, ... }: { ... }`. `own pkgs` is what the project has for that
+machine, so an option's default is `(own pkgs).greeter`.
+
+## The parts
+
+A file may ask for the kinds below, for the finished `parts`, and for `pkgs`, `lib`, `system` and `inputs`.
+**Any derivation is a part as well**: a package, and the check that it builds.
+
+### `proto { src; }`
+
+The project's own contract. `src` is the folder that its imports start from, with a `buf.yaml` if it has
+rules of its own. The check is `buf lint`, and with `released`, an image of the version in use, that
+nothing in it breaks. `parts.name.dart` is its code for Dart.
+
+### `kelp { src; main; }`
+
+Programs in Kelp. Every setting not named here goes to
+[`kelp.lib.project`](https://github.com/purplenoodlesoop/kelp) as it is. Each test is a check, `name-Module.test`.
+
+| | |
+|---|---|
+| `messages` | A contract, `parts.contract` or a folder of `.proto` files. Its modules are committed; `generate` writes them and a check compares them. The folders they lie in are the generator's alone |
+| `types` | The file that names types of the project for the messages |
+| `installed` | `"ordinary"`, or `"release"`: the kind of build that is installed. Release builds are then tested too, in the job `name-release` |
+| `jobs` | `{ job = [ "check" ]; }`: checks that take long, in a job of their own |
+
+`parts.name.programs` has each program by its name.
+
+### `flutter { src; targets; }`
+
+An app, or without `targets` a package. The check `name` is its format, analysis and tests.
+
+| Target | |
+|---|---|
+| `"linux"` | The package `name-linux` |
+| `"web"` | The package `name-web` |
+| `"android"` | The package `name-apk`, on x86_64-linux, built without the network and without a key |
+| `"macos"` | The command `nix run .#name-macos`, since Xcode belongs to a machine |
+
+| | |
+|---|---|
+| `messages` | A contract, whose code for Dart is laid into `lib/gen` and not committed |
+| `files` | `{ "place/in/app" = file; }`, laid into the app before each build |
+| `patches` | `{ package = "script"; }`: packages of pub that need a change |
+| `defines` | What the code reads with `String.fromEnvironment` |
+| `libraries` | C libraries that the app and its tests load |
+
+`pubspec.lock.json` and `android/deps.json` are the lock files that Nix reads, and `deps` writes both. The
+first `android/deps.json` is `{}`. A task that needs Flutter in the working tree has `flutter.sdk` among its
+`tools`, which on a Mac is a copy that Xcode's build may write to, and `parts.name.lay`, whose program `lay-name`
+puts the bindings and `files` there.
+
+### `machine { nodes; testScript; }`
+
+A test on virtual machines, as nixpkgs' `runNixOSTest` takes it. It is there on Linux and has a job of its
+own.
+
+### `check { run; }`
+
+Any other check: it passes when `run` does. `tools` are on its PATH, and `job` is the job of CI for a slow
+one.
+
+### `task { about; run; }`
+
+A command for people, `nix run .#name`. It starts at the root of the project, strict, with `tools` on its
+PATH; where the caller stood is `$OLDPWD`. A task that uses another has it among its `tools`: `parts.other`.
+With `on = "darwin"` or `"linux"` it refuses elsewhere and says why.
+
+### `committed { "path" = file; }`
+
+Files that are made and also committed. `generate` writes them, and the check `generated` compares them.
+
+### `release { files; }`
+
+What is published on GitHub, by its name there. With `on = "main"`, which is the default, the release `name`
+always has what was built from the newest commit of main, and nothing happens when what its files are made
+of did not change. With `on = "tag"` each tag `v...` gets a release with the files of every system.
+
+An APK is signed when it is published and has the time of the commit as its number. The key is a folder
+that `SIGNING` names, with `keystore.jks` and `password`. On GitHub it is made of the secrets
+`SIGNING_KEYSTORE`, the keystore in base64, and `SIGNING_PASSWORD`.
 
 ## CI
 
-The module `ci` puts the checks into parts, and `.github/workflows/check.yml` runs each part in a job
-of its own. What a run built and no public cache has is kept, so the next run builds only what changed.
+`generate` writes `.github/workflows/ci.yml`. Each machine, each app and each of its packages, and the release
+builds of a Kelp part have a job of their own; all else is the job `checks`. What a run built and no public
+cache has is kept, so the next run builds only what changed. The workflow calls core-flake at the
+revision in the project's `flake.lock`, so after `nix flake update core-flake` comes `nix run .#generate`.
 
-```nix
-perSystem = {
-  imports = with nixosModules; [ tasks ci ];
-  # All other checks are the part `rest`.
-  ci.parts.machines = [ "server-vm" ];
-};
-```
+## One input
 
-```yaml
-jobs:
-  check:
-    uses: purplenoodlesoop/core-flake/.github/workflows/check.yml@<commit>
-    with:
-      parts: '["machines", "rest"]'
-```
+core-flake brings nixpkgs, Kelp and the generator for Dart, in versions that its example was built with. So a
+project has one input for them, and moves to the newest Kelp by `nix flake update`. One that has to be ahead
+says `inputs.core-flake.inputs.kelp.url = "..."`. Another input's nixpkgs follows with
+`inputs.nixpkgs.follows = "core-flake/nixpkgs"`.
 
-`nix run .#ci -- rest /tmp/built` does the same from a terminal.
+Nix takes the address of a binary cache only from the project's own `flake.nix`, so the lines for Kelp's
+stand there: see [`template/flake.nix`](./template/flake.nix).
+
+## What holds without being written
+
+- What is built is checked.
+- A part that cannot be on a system is not there.
+- Two parts of one name are an error, and so are a setting, a tool or a target that nobody knows.
+
+## Before
+
+`lib.evalFlake` and the modules `tasks`, `compose` and `ci` are what there was before. They stay until the last
+project has been converted, and get nothing new.

@@ -1,0 +1,6 @@
+import Greeting.V1.Greeting (Greeting)
+
+/// What is said to somebody.
+String hello(Greeting greeting) {
+  "Hello, ${greeting.name}!"
+}

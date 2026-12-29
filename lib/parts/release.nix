@@ -1,0 +1,81 @@
+# release { files; }: what is published on GitHub, by the name it has there.
+#
+# On "main" the release called `name` always has what was built from the newest commit. On a "tag" each
+# tag `v...` gets a release of its own, with the files of every system that has some.
+{
+  lib,
+  pkgs,
+  command,
+  ...
+}:
+{
+  files,
+  on ? "main",
+}:
+name:
+let
+  here = lib.filterAttrs (_: from: !(from ? absent)) files;
+
+  # An APK for people has the number of the commit; what it was made of is told without it.
+  made = lib.hashString "sha256" (
+    lib.concatStrings (
+      lib.mapAttrsToList (
+        file: from: "${file' file} ${builtins.unsafeDiscardStringContext "${from}"}\n"
+      ) here
+    )
+  );
+  # The name of a file may have a number too, which is no change of the file.
+  file' = lib.replaceStrings (map toString (lib.range 0 9)) (lib.genList (_: "") 10);
+in
+{
+  value = null;
+  commands = lib.optionalAttrs (here != { }) {
+    ${name} = command {
+      inherit name;
+      about =
+        if on == "main" then
+          "Publish the release ${name}, if what it is made of has changed: needs GH_TOKEN, and SIGNING for an APK"
+        else
+          "Publish the release of a tag: needs GH_TOKEN, and SIGNING for an APK";
+      inTree = true;
+      tools = [
+        pkgs.apksigner
+        pkgs.coreutils
+        pkgs.findutils
+        pkgs.gh
+        pkgs.git
+        pkgs.gnugrep
+      ];
+      run = ''
+        export RELEASE=${name} ON=${on} MADE=${made}
+        exec ${pkgs.bash}/bin/bash ${../release.sh} "$@"
+      '';
+    };
+  };
+  release = {
+    on =
+      if
+        lib.elem on [
+          "main"
+          "tag"
+        ]
+      then
+        on
+      else
+        throw "core-flake: `on` of `${name}` is \"${on}\", and may be \"main\" or \"tag\"";
+    hasFiles = here != { };
+    built = pkgs.runCommandLocal "${name}-files" { } (
+      ''
+        mkdir "$out"
+      ''
+      + lib.concatStrings (
+        lib.mapAttrsToList (file: from: ''
+          from=${from.numbered or from}
+          # A package with one file is that file.
+          [ -f "$from" ] || from=$(find -L "$from" -type f)
+          cp "$from" "$out"/${lib.escapeShellArg file}
+        '') here
+      )
+    );
+  };
+}

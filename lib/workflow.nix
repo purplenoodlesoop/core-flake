@@ -1,0 +1,84 @@
+# .github/workflows/ci.yml, from the names of the jobs and releases alone.
+{
+  lib,
+  core,
+  each,
+  # Whether this is core-flake itself.
+  own,
+}:
+{
+  # The label of a machine of the project's own; GitHub's are used otherwise.
+  runner ? null,
+}:
+let
+  json = value: "'${builtins.toJSON value}'";
+
+  # The same revision as in the project's lock file. A checkout beside the project has none.
+  called =
+    file:
+    if own then
+      "./.github/workflows/${file}.yml"
+    else
+      "purplenoodlesoop/core-flake/.github/workflows/${file}.yml@${core.rev or "master"}";
+  withRunner = space: lib.optionalString (runner != null) "\n${space}runner: ${runner}";
+
+  linux = each.x86_64-linux;
+  onTag = release: release.on == "tag";
+
+  releaseJob =
+    name: release:
+    let
+      systems =
+        if onTag release then
+          lib.filter (system: each.${system}.releases.${name}.hasFiles) (lib.attrNames each)
+        else
+          [ "x86_64-linux" ];
+    in
+    ''
+
+      ${name}:
+        needs: check
+        if: github.event_name == 'push' && ${
+          if onTag release then "startsWith(github.ref, 'refs/tags/v')" else "github.ref == 'refs/heads/main'"
+        }
+        concurrency: release-${name}
+        permissions:
+          contents: write
+        uses: ${called "release"}
+        with:
+          name: ${name}
+          systems: ${json systems}${withRunner "    "}
+        secrets:
+          SIGNING_KEYSTORE: ''${{ secrets.SIGNING_KEYSTORE }}
+          SIGNING_PASSWORD: ''${{ secrets.SIGNING_PASSWORD }}
+    '';
+  indent = lib.concatMapStringsSep "\n" (line: if line == "" then line else "  ${line}");
+in
+''
+  # Written by `nix run .#generate` from the parts of the flake.
+  name: ci
+
+  on:
+    push:
+      branches: [main]${lib.optionalString (lib.any onTag (lib.attrValues linux.releases)) "\n    tags: [v*]"}
+    pull_request:
+    workflow_dispatch:
+
+  permissions:
+    contents: read
+
+  # A newer push ends the run of a branch. Each commit of main has a run of its own, and waits for none.
+  concurrency:
+    group: ci-''${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+    cancel-in-progress: true
+
+  jobs:
+    check:
+      uses: ${called "check"}
+      with:
+        parts: ${json linux.jobNames}${
+          # No public cache has the Android SDK, so that GitHub's machines make it each time.
+          lib.optionalString (lib.any (lib.hasSuffix "-apk") linux.jobNames) "\n      minutes: 45"
+        }${withRunner "      "}
+''
++ indent (lib.splitString "\n" (lib.concatStrings (lib.mapAttrsToList releaseJob linux.releases)))

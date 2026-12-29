@@ -1,0 +1,23 @@
+# Written by `nix run .#generate` from the parts of the flake.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push ends the run of a branch. Each commit of main has a run of its own, and waits for none.
+concurrency:
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+    with:
+      parts: '["checks","example-app","example-app-apk","example-app-web","example-machine"]'
+      minutes: 45

@@ -1,0 +1,19 @@
+/// The messages and methods of `greeting/v1/greeting.proto`, written by protoc-gen-kelp. Do not edit.
+
+import Lib.Protobuf (Described, ProtoFile, Schema)
+
+/// Whom to greet.
+type Greeting(String name as "1")
+
+instance Described<Greeting> {
+  schema() { Schema(name = "greeting.v1.Greeting", file = protoFile) }
+}
+
+/// `greeting/v1/greeting.proto` as protoc compiled it, for the JSON form.
+ProtoFile protoFile = ProtoFile(
+  content = """
+    ChpncmVldGluZy92MS9ncmVldGluZy5wcm90bxILZ3JlZXRpbmcudjEiHgoIR3JlZXRpbmcSEgoEbmFtZRgBIAEoCVIE
+    bmFtZWIGcHJvdG8z
+    """,
+  imports = []
+)

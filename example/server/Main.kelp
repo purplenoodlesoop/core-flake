@@ -1,0 +1,7 @@
+import Greeting.V1.Greeting (Greeting)
+import Hello
+import Std.Process
+
+main[Go]() {
+  Process.print(Hello.hello(Greeting(name = Process.arguments().get(0).getOr("you"))))
+}

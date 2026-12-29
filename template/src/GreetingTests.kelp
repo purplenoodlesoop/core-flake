@@ -1,0 +1,5 @@
+import Greeting
+
+greetsByName[Test]() {
+  Test.assertEqual("Hello, Ann!", Greeting.greeting(Some("Ann")))
+}

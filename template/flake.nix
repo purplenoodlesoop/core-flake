@@ -1,22 +1,18 @@
 {
-  inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
-    core-flake = {
-      url = "github:purplenoodlesoop/core-flake";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
+  # Kelp and Go's standard library come compiled from here.
+  nixConfig = {
+    extra-substituters = [ "https://kelp.cachix.org" ];
+    extra-trusted-public-keys = [
+      "kelp.cachix.org-1:GgImd5oMm+wrKKQp8CZoYwxRtiYiahs4z9EBu0Wxf9M="
+    ];
   };
 
+  inputs.core-flake.url = "github:purplenoodlesoop/core-flake";
+
   outputs =
-    { core-flake, ... }:
-    with core-flake;
-    lib.evalFlake {
-      perSystem =
-        { pkgs, ... }:
-        {
-          imports = with nixosModules; [
-            tasks
-          ];
-        };
+    inputs:
+    inputs.core-flake.lib.project {
+      inherit inputs;
+      parts = [ ./nix/hello.nix ];
     };
 }
