@@ -139,6 +139,8 @@ let
               commands = { };
               # Checks by the job of CI that runs them; the others are in the job `checks`.
               jobs = { };
+              # Those of them whose every check may take gigabytes of memory.
+              large = [ ];
               # Files for the working tree: { path; from; how; }.
               generated = [ ];
               # Commands that `generate` runs at its end, and those of `deps`.
@@ -269,6 +271,7 @@ let
       ];
       run = ''
         export PARTS=${lib.escapeShellArg (builtins.toJSON (lib.attrNames ci))}
+        export LARGE=${lib.escapeShellArg (toString (lib.concatMap (part: part.large) all))}
         export SYSTEM=${system}
         exec ${pkgs.bash}/bin/bash ${./modules/ci.sh} "$@"
       '';

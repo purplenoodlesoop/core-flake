@@ -16,32 +16,36 @@ settings@{
   types ? null,
   # What is installed, and tested in that form: "ordinary" builds, or "release" builds.
   installed ? "ordinary",
-  # Checks that take long, by the job of CI that is to run them.
-  jobs ? { },
-  # The release tests that no job is named for are spread over so many jobs, and those of the modules
-  # in `long` begin one each.
-  releaseJobs ? 1,
-  long ? [ ],
   # "linux" or "darwin", where some modules compile only there. The programs are built anywhere.
   testedOn ? null,
   ...
 }:
 name:
 let
-  project = kelp.lib.project (
-    removeAttrs settings [
-      "messages"
-      "types"
-      "installed"
-      "jobs"
-      "releaseJobs"
-      "long"
-      "testedOn"
-    ]
-    // {
-      systems = [ system ];
-    }
+  # What a project once said about how long its tests take.
+  gone = lib.attrNames (
+    builtins.intersectAttrs {
+      jobs = null;
+      releaseJobs = null;
+      long = null;
+    } settings
   );
+
+  project =
+    lib.throwIf (gone != [ ])
+      "core-flake: `${name}` has the setting ${lib.concatStringsSep ", " gone}, which is gone: the release tests are spread over CI's jobs without it"
+      kelp.lib.project
+      (
+        removeAttrs settings [
+          "messages"
+          "types"
+          "installed"
+          "testedOn"
+        ]
+        // {
+          systems = [ system ];
+        }
+      );
   programs = project.packages.${system};
   checks = project.checks.${system};
   tools = kelp.packages.${system};
@@ -100,26 +104,24 @@ let
         throw "core-flake: `testedOn` of `${name}` is \"${testedOn}\", and may be \"darwin\" or \"linux\""
     );
 
-  spread =
-    let
-      first = map (module: "release-${module}") long;
-      left = lib.subtractLists elsewhere (lib.attrNames releaseTests);
-      inOrder = lib.intersectLists left first ++ lib.subtractLists first left;
-    in
-    if releaseJobs == 1 then
-      { "${name}-release" = left; }
-    else
-      lib.listToAttrs (
-        lib.genList (
-          part:
-          lib.nameValuePair "${name}-release-${toString (part + 1)}" (
-            lib.concatLists (lib.imap0 (at: check: lib.optional (lib.mod at releaseJobs == part) check) inOrder)
-          )
-        ) releaseJobs
-      );
+  jobs = lib.optionalAttrs (isTested && release) (
+    lib.mapAttrs (_: map (module: "${name}-release-${module}")) (
+      import ../spread.nix { inherit lib; } {
+        texts = lib.listToAttrs (
+          map (
+            file:
+            lib.nameValuePair (lib.replaceStrings [ "/" ] [ "." ] (
+              lib.removeSuffix ".kelp" (lib.removePrefix "${toString src}/" (toString file))
+            )) (builtins.readFile file)
+          ) (lib.filter (lib.hasSuffix ".kelp") (lib.filesystem.listFilesRecursive src))
+        );
+        tests = modules;
+        name = "${name}-release";
+      }
+    )
+  );
 
   prefixed = lib.mapAttrs' (check: lib.nameValuePair "${name}-${check}");
-  elsewhere = lib.concatLists (lib.attrValues jobs);
 
   generated = protocol.kelp {
     inherit pkgs name types;
@@ -141,13 +143,8 @@ in
     // lib.optionalAttrs isTested (
       prefixed (removeAttrs checks [ "format" ] // lib.optionalAttrs release releaseTests)
     );
-  jobs = lib.optionalAttrs isTested (
-    lib.mapAttrs (_: map (check: "${name}-${check}")) (
-      jobs
-      # Each is a build of a whole program.
-      // lib.optionalAttrs release spread
-    )
-  );
+  inherit jobs;
+  large = lib.attrNames jobs;
   generated = lib.optional (messages != null) {
     path = relative src;
     committed-as = lib.fileset.toSource {

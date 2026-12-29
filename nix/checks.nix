@@ -129,6 +129,20 @@ let
           )
         ];
       };
+      "how long tests take" = refuses {
+        parts = [
+          (
+            { kelp, ... }:
+            {
+              some = kelp {
+                src = ../example/server;
+                main = "Main";
+                releaseJobs = 2;
+              };
+            }
+          )
+        ];
+      };
       "an output that follows from the parts" = refuses {
         parts = [ some ];
         flake.packages = { };
@@ -227,6 +241,48 @@ checksOf "example" example
       ! ${program "battery"} 2>said
       grep "battery needs a Mac" said
     '';
+  };
+
+  spread = check {
+    run =
+      let
+        named = prefix: count: lib.genList (at: "${prefix}${toString at}Test") count;
+        large = named "Large" 5;
+        spreadOver =
+          small:
+          import ../lib/spread.nix { inherit lib; } {
+            name = "job";
+            tests = large ++ small;
+            texts =
+              lib.genAttrs small (_: "import Std.Test\n")
+              // lib.genAttrs large (_: "/// Of all.\nimport Std.Test\nimport Whole.Program (Shop)\n")
+              // {
+                "Whole.Program" = "import Whole.Rest";
+                "Whole.Rest" = lib.concatStrings (lib.genList (_: "// It is long.\n") 20000);
+              };
+          };
+        jobs = spreadOver (named "Small" 45);
+        says = {
+          "three jobs" =
+            lib.attrNames jobs == [
+              "job-1"
+              "job-2"
+              "job-3"
+            ];
+          "every test in one of them" =
+            lib.naturalSort (lib.concatLists (lib.attrValues jobs)) == large ++ named "Small" 45;
+          "two large ones in each at most" = lib.all (
+            tests: lib.length (lib.intersectLists large tests) <= 2
+          ) (lib.attrValues jobs);
+          "a new one leaves the others where they are" =
+            lib.mapAttrs (_: lib.remove "Small45Test") (spreadOver (named "Small" 46)) == jobs;
+        };
+        broken = lib.attrNames (lib.filterAttrs (_: holds: !holds) says);
+      in
+      lib.optionalString (broken != [ ]) ''
+        echo ${lib.escapeShellArg "not so: ${lib.concatStringsSep "; " broken}"}
+        exit 1
+      '';
   };
 
   # Everything that is generated comes back as it is committed, and nothing else changes.
