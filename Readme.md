@@ -92,10 +92,9 @@ Programs in Kelp. Every setting not named here goes to
 |---|---|
 | `messages` | A contract, `parts.contract` or a folder of `.proto` files. Its modules are committed; `generate` writes them and a check compares them. The folders they lie in are the generator's alone |
 | `types` | The file that names types of the project for the messages |
-| `installed` | `"ordinary"`, or `"release"`: the kind of build that is installed. Release builds are then tested too, for which CI has jobs of their own, `name-release-1` and so on, as many as it takes. A program whose release tests need more than the 16 GB of GitHub's machines stays `"ordinary"` |
 | `testedOn` | `"linux"` or `"darwin"`, where some modules compile only there. The programs are built anywhere |
 
-`parts.name.programs` has each program by its name, and `parts.name.ordinary` their everyday builds.
+`parts.name.programs` has each program by its name. What is tested is what is installed.
 
 ### `flutter { src; targets; }`
 

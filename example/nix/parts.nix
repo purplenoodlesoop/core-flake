@@ -20,7 +20,6 @@
     src = ../server;
     main = "Main";
     messages = parts.contract;
-    installed = "release";
   };
 
   app = flutter {

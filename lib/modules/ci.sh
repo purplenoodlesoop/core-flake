@@ -24,11 +24,6 @@ if [ -e "$dir/nix-cache-info" ]; then
   # Signed by nobody: the directory is as trusted as the checkout.
   options+=(--option extra-substituters "file://$dir?trusted=true&priority=10")
 fi
-# The release build of a large program takes gigabytes: one side by side for every six that the machine has.
-if [[ " ${LARGE:-} " == *" $part "* ]] && [ -e /proc/meminfo ]; then
-  room=$(($(sed -n 's/^MemTotal: *\([0-9]*\) kB$/\1/p' /proc/meminfo) / 1024 / 1024 / 6))
-  options+=(--max-jobs $((room < 1 ? 1 : room < $(nproc) ? room : $(nproc))))
-fi
 
 status=0
 nix build --no-link --keep-going --print-build-logs "${options[@]}" "$target" || status=$?
