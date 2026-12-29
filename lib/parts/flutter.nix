@@ -29,6 +29,13 @@
   defines ? { },
   # C libraries that the app loads on Linux, and its tests everywhere.
   libraries ? [ ],
+  # Other parts of this kind that it depends on by their path.
+  packages ? [ ],
+  # The folder of the Gradle project, if that is an app of its own around this one and not the folder
+  # `android`.
+  gradleProject ? src + "/android",
+  # A script that runs in the package right before its tests, in the same shell.
+  beforeTests ? "",
 }:
 name:
 let
@@ -76,6 +83,7 @@ let
     about = "Lay the bindings and files of ${name} into the tree";
     inTree = true;
     run = ''
+      ${lib.concatMapStrings (package: "${lib.getExe package.lay}\n") packages}
       cd ${lib.escapeShellArg at}
     ''
     + lib.concatStrings (
@@ -88,8 +96,29 @@ let
     );
   };
 
+  # A source with files laid into it.
+  sourceWith =
+    tree: files:
+    pkgs.runCommandLocal "${name}-source" { } ''
+      cp -r ${tree} "$out"
+      chmod -R u+w "$out"
+      ${lib.concatStrings (
+        lib.mapAttrsToList (
+          path: file:
+          let
+            into = "\"$out\"/${lib.escapeShellArg path}";
+          in
+          ''
+            rm -rf ${into}
+            mkdir -p "$(dirname ${into})"
+            cp -r ${file} ${into}
+          ''
+        ) files
+      )}
+    '';
+
   # A change of one platform's folder is nothing to the other builds.
-  sourceFor =
+  ownSource =
     target:
     let
       others = lib.remove target platforms ++ [
@@ -105,33 +134,64 @@ let
           && !(lib.elem (lib.removePrefix "${toString src}/" (toString path)) others);
       };
     in
-    pkgs.runCommandLocal "${name}-source" { } ''
-      cp -r ${tree} "$out"
-      chmod -R u+w "$out"
-      ${lib.concatStrings (
-        lib.mapAttrsToList
-          (
-            path: file:
-            let
-              into = "\"$out\"/${lib.escapeShellArg path}";
-            in
-            ''
-              rm -rf ${into}
-              mkdir -p "$(dirname ${into})"
-              cp -r ${file} ${into}
-            ''
-          )
-          (
-            lib.filterAttrs (
-              path: _:
-              lib.elem (platformOf path) [
-                null
-                target
-              ]
-            ) laid
-          )
-      )}
-    '';
+    sourceWith tree (
+      lib.filterAttrs (
+        path: _:
+        lib.elem (platformOf path) [
+          null
+          target
+        ]
+      ) laid
+    );
+
+  # Packages that it needs stand where they do in the project, and so does an Android app around it.
+  gradleAt = relative gradleProject;
+  around = gradleAt != "${at}/android";
+  below = lib.attrValues (
+    lib.listToAttrs (
+      map (package: lib.nameValuePair package.at package) (
+        lib.concatMap (package: package.below ++ [ package ]) packages
+      )
+    )
+  );
+  isAlone = packages == [ ] && !around;
+  upwards = lib.concatMapStrings (_: "../") (lib.splitString "/" at);
+  sourceFor =
+    target:
+    if isAlone then
+      ownSource target
+    else
+      pkgs.linkFarm "source-of-${name}" (
+        map (package: {
+          name = package.at;
+          path = package.source;
+        }) below
+        ++ [
+          {
+            name = at;
+            path = ownSource target;
+          }
+        ]
+        ++ lib.optional (target == "android" && around) {
+          name = gradleAt;
+          path = sourceWith (lib.cleanSource gradleProject) (
+            lib.mapAttrs' (path: lib.nameValuePair (lib.removePrefix "android/" path)) (
+              lib.filterAttrs (path: _: platformOf path == "android") files
+            )
+          );
+        }
+      );
+  placed =
+    target:
+    if isAlone then
+      { src = sourceFor target; }
+    else
+      {
+        src = pkgs.runCommandLocal "source" { } ''
+          cp -rL ${sourceFor target} "$out"
+        '';
+        sourceRoot = "source/${at}";
+      };
 
   customSourceBuilders = lib.mapAttrs (
     package: change:
@@ -163,61 +223,92 @@ let
       // settings
     );
 
-  tests = build {
-    pname = "${name}-tests";
-    src = sourceFor null;
-    # The one that needs no desktop, so that it is the same on Linux and on a Mac.
-    targetFlutterPlatform = "web";
-    # Packages may compile a library for the machine that runs the tests, and ask Xcode for its SDK. Dart
-    # lets hardly a variable through to them, so that the answer has to be in the program.
-    nativeBuildInputs = lib.optional pkgs.stdenv.hostPlatform.isDarwin (
-      pkgs.writeShellScriptBin "xcrun" ''
-        DEVELOPER_DIR=${pkgs.apple-sdk} exec ${pkgs.xcbuild.xcrun}/bin/xcrun "$@"
-      ''
-    );
-    buildPhase = ''
-      runHook preBuild
-      ${lib.optionalString (libraries != [ ]) ''
-        export ${
-          if pkgs.stdenv.hostPlatform.isDarwin then "DYLD_LIBRARY_PATH" else "LD_LIBRARY_PATH"
-        }=${lib.makeLibraryPath libraries}
-      ''}
-      # Here and not with the format of the tree, since it goes by the app's version of Dart.
-      find . -regex './\(lib\|test\|tool\|bin\)/.*\.dart' -not -path './lib/gen/*' -print0 |
-        xargs -0 -r dart format --output=none --set-exit-if-changed
-      dart analyze
-      if [ -d test ]; then flutter test --no-pub --reporter expanded; fi
-      runHook postBuild
-    '';
-    installPhase = ''
-      runHook preInstall
-      touch "$out"
-      runHook postInstall
-    '';
-  };
+  tests = build (
+    placed null
+    // {
+      pname = "${name}-tests";
+      # The one that needs no desktop, so that it is the same on Linux and on a Mac.
+      targetFlutterPlatform = "web";
+      # A Mac's sandbox lets it talk to itself only when asked.
+      __darwinAllowLocalNetworking = true;
+      # Packages may compile a library for the machine that runs the tests, and ask Xcode for its SDK. Dart
+      # lets hardly a variable through to them, so that the answer has to be in the program.
+      nativeBuildInputs = [
+        pkgs.jq
+      ]
+      ++ lib.optional pkgs.stdenv.hostPlatform.isDarwin (
+        pkgs.writeShellScriptBin "xcrun" ''
+          DEVELOPER_DIR=${pkgs.apple-sdk} exec ${pkgs.xcbuild.xcrun}/bin/xcrun "$@"
+        ''
+      );
+      buildPhase = ''
+          runHook preBuild
+          ${lib.optionalString (libraries != [ ]) ''
+            export ${
+              if pkgs.stdenv.hostPlatform.isDarwin then "DYLD_LIBRARY_PATH" else "LD_LIBRARY_PATH"
+            }=${lib.makeLibraryPath libraries}
+          ''}
+          # Here and not with the format of the tree, since it goes by the package's version of Dart, which the
+          # builder does not write down for the package itself.
+          version=$(sed -nE 's/^  sdk: *["^>= ]*([0-9]+\.[0-9]+).*/\1/p' pubspec.yaml)
+          name=$(sed -n 's/^name: *//p' pubspec.yaml)
+        jq --arg version "$version" --arg name "$name" \
+          '(.packages[] | select(.name == $name)).languageVersion = $version' \
+            .dart_tool/package_config.json >"$TMPDIR/package_config.json"
+          rm -f .dart_tool/package_config.json
+          cp "$TMPDIR/package_config.json" .dart_tool/
+          find . -regex './\(lib\|test\|tool\|bin\)/.*\.dart' -not -path './lib/gen/*' -print0 |
+            xargs -0 -r dart format --output=none --set-exit-if-changed
+          dart analyze --fatal-infos
+          ${lib.optionalString (beforeTests != "") ''
+            # What it starts ends with the build, which would wait for it.
+            endStarted() { jobs -p | xargs -r kill; }
+            exitHooks+=(endStarted)
+            failureHooks+=(endStarted)
+            ${beforeTests}
+          ''}
+          if [ -d test ]; then
+            ${
+              # The builder's `dart run`, which asks nobody for the packages.
+              if lock.packages ? flutter_test then "flutter test --no-pub" else "packageRun test"
+            } --reporter expanded
+          fi
+          runHook postBuild
+      '';
+      installPhase = ''
+        runHook preInstall
+        touch "$out"
+        runHook postInstall
+      '';
+    }
+  );
 
-  linux = build {
-    src = sourceFor "linux";
-    nativeBuildInputs = [ pkgs.pkg-config ];
-    buildInputs = libraries;
-    runtimeDependencies = libraries;
-    flutterBuildFlags = defineFlags;
-    meta.platforms = lib.platforms.linux;
-  };
+  linux = build (
+    placed "linux"
+    // {
+      nativeBuildInputs = [ pkgs.pkg-config ];
+      buildInputs = libraries;
+      runtimeDependencies = libraries;
+      flutterBuildFlags = defineFlags;
+      meta.platforms = lib.platforms.linux;
+    }
+  );
 
-  web = build {
-    pname = "${name}-web";
-    src = sourceFor "web";
-    targetFlutterPlatform = "web";
-    flutterBuildFlags = [
-      "--wasm"
-      "--no-web-resources-cdn"
-    ]
-    ++ defineFlags;
-  };
+  web = build (
+    placed "web"
+    // {
+      pname = "${name}-web";
+      targetFlutterPlatform = "web";
+      flutterBuildFlags = [
+        "--wasm"
+        "--no-web-resources-cdn"
+      ]
+      ++ defineFlags;
+    }
+  );
 
   # A lock file that is not there yet is empty, so that `deps` can write the first one.
-  gradleLock = src + "/android/deps.json";
+  gradleLock = gradleProject + "/deps.json";
   apkWith =
     number:
     android.apk {
@@ -227,13 +318,14 @@ let
         customSourceBuilders
         number
         ;
-      src = sourceFor "android";
+      source = placed "android";
+      project = if around then upwards + gradleAt else "android";
       lock = lockJson;
       gradleLock =
         if builtins.pathExists gradleLock then
           gradleLock
         else
-          throw "core-flake: ${at}/android/deps.json is not there yet: echo '{}' > ${at}/android/deps.json, git add it, and nix run .#deps -- ${name}";
+          throw "core-flake: ${gradleAt}/deps.json is not there yet: echo '{}' > ${gradleAt}/deps.json, git add it, and nix run .#deps -- ${name}";
     };
   # A release has a number that grows, the time of the commit, and is built only for that: each commit
   # would build another APK otherwise.
@@ -274,7 +366,7 @@ let
     lib.optionalAttrs (has "linux" && pkgs.stdenv.hostPlatform.isLinux) { inherit linux; }
     // lib.optionalAttrs (has "web") { inherit web; }
     // lib.optionalAttrs (has "android" && system == "x86_64-linux") { inherit apk; };
-  packages = lib.mapAttrs' (target: lib.nameValuePair "${name}-${target}") built;
+  outputs = lib.mapAttrs' (target: lib.nameValuePair "${name}-${target}") built;
 
   generatesCode = lock.packages ? build_runner;
 in
@@ -283,13 +375,19 @@ in
     lib.genAttrs [ "linux" "web" "apk" ] absent
     // built
     // {
-      inherit tests lay;
+      inherit
+        tests
+        lay
+        at
+        below
+        ;
+      source = ownSource null;
     };
-  inherit packages;
-  checks = packages // {
+  packages = outputs;
+  checks = outputs // {
     ${name} = tests;
   };
-  jobs = lib.mapAttrs (check: _: [ check ]) (packages // { ${name} = tests; });
+  jobs = lib.mapAttrs (check: _: [ check ]) (outputs // { ${name} = tests; });
   commands = lib.optionalAttrs (has "macos") { "${name}-macos" = macos; };
 
   # Nix reads JSON alone.

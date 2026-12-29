@@ -292,7 +292,9 @@ in
   formatter = formatting.command;
   devShells.default = pkgs.mkShell {
     name = "default";
-    packages = lib.concatMap (part: part.shell) all ++ [ pkgs.nixfmt ];
+    packages =
+      lib.concatMap (part: part.shell) all
+      ++ lib.concatMap (each: each.tools or [ ]) (lib.attrValues formatters);
     inputsFrom = lib.concatMap (part: part.shellFrom) all;
   };
   legacyPackages =

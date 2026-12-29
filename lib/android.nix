@@ -95,6 +95,30 @@ let
       }
     '';
 
+  prepareOwn = number: ''
+    # Flutter wants a wrapper to be there, and does not run it.
+    printf '#!%s\nexit 1\n' ${pkgs.runtimeShell} >android/gradlew
+    chmod +x android/gradlew
+    flutter build apk --release --config-only ${
+      lib.optionalString (number != null) "--build-number=${toString number}"
+    }
+
+    # Gradle writes beside the sources of a plugin.
+    if [ -e .flutter-plugins-dependencies ]; then
+      plugins="$NIX_BUILD_TOP/plugins"
+      mkdir -p "$plugins"
+      jq -r '.plugins.android[] | "\(.name)\t\(.path)"' .flutter-plugins-dependencies |
+        while IFS=$'\t' read -r plugin path; do
+          cp -rL "$path" "$plugins/$plugin"
+          chmod -R u+w "$plugins/$plugin"
+        done
+      jq --arg plugins "$plugins" \
+        '.plugins.android |= map(.path = "\($plugins)/\(.name)/")' \
+        .flutter-plugins-dependencies >"$NIX_BUILD_TOP/plugins.json"
+      mv "$NIX_BUILD_TOP/plugins.json" .flutter-plugins-dependencies
+    fi
+  '';
+
   # Pub's packages that come with an SDK.
   fromSdk =
     roots: name:
@@ -120,7 +144,11 @@ in
   apk =
     {
       name,
-      src,
+      # `src`, and `sourceRoot` where the app is one folder of it.
+      source,
+      # Where the Gradle project is, seen from the app. One that is not the app's own `android` has the app
+      # as a part of it, and Flutter does not prepare it.
+      project ? "android",
       # pubspec.lock as JSON.
       lock,
       # The lock file of Gradle's dependencies, in the source.
@@ -136,106 +164,106 @@ in
       prepare ? "",
       customSourceBuilders ? { },
     }:
-    (pkgs.buildDartApplication.override { dart = flutter; }) (finalAttrs: {
-      pname = "${name}-apk";
-      version = "0";
-      inherit src customSourceBuilders;
+    (pkgs.buildDartApplication.override { dart = flutter; }) (
+      finalAttrs:
+      source
+      // {
+        pname = "${name}-apk";
+        version = "0";
+        inherit customSourceBuilders;
 
-      pubspecLock = lib.importJSON lock;
-      sdkSourceBuilders = {
-        flutter = fromSdk [
-          "${flutter}/packages"
-          "${flutter}/bin/cache/pkg"
+        pubspecLock = lib.importJSON lock;
+        sdkSourceBuilders = {
+          flutter = fromSdk [
+            "${flutter}/packages"
+            "${flutter}/bin/cache/pkg"
+          ];
+          dart = fromSdk [ "${flutter.dart}/pkg" ];
+        };
+        sdkSetupScript = ''
+          export HOME="$NIX_BUILD_TOP"
+          flutter config --no-analytics >/dev/null 2>&1
+        '';
+
+        nativeBuildInputs = [
+          gradle
+          pkgs.jq
         ];
-        dart = fromSdk [ "${flutter.dart}/pkg" ];
-      };
-      sdkSetupScript = ''
-        export HOME="$NIX_BUILD_TOP"
-        flutter config --no-analytics >/dev/null 2>&1
-      '';
 
-      nativeBuildInputs = [
-        gradle
-        pkgs.jq
-      ];
+        mitmCache = gradle.fetchDeps {
+          pkg = finalAttrs.finalPackage;
+          data = gradleLock;
+          useBwrap = false;
+        };
 
-      mitmCache = gradle.fetchDeps {
-        pkg = finalAttrs.finalPackage;
-        data = gradleLock;
-        useBwrap = false;
-      };
+        env = env // {
+          ANDROID_HOME = sdk;
+          ANDROID_SDK_ROOT = sdk;
+          JAVA_HOME = "${jdk}";
+          NIX_AAPT2_BINARY_PATH = "${sdk}/build-tools/${buildTools}/aapt2";
+        };
 
-      env = env // {
-        ANDROID_HOME = sdk;
-        ANDROID_SDK_ROOT = sdk;
-        JAVA_HOME = "${jdk}";
-        NIX_AAPT2_BINARY_PATH = "${sdk}/build-tools/${buildTools}/aapt2";
-      };
+        gradleFlags = [
+          "-Dorg.gradle.java.home=${jdk}"
+          "-Pandroid.aapt2FromMavenOverride=${sdk}/build-tools/${buildTools}/aapt2"
+          "-Pkotlin.compiler.execution.strategy=in-process"
+          "-Ptarget-platform=${lib.concatStringsSep "," platforms}"
+          "-Ptree-shake-icons=true"
+          "--init-script=${settings platforms}"
+        ];
 
-      gradleFlags = [
-        "-Dorg.gradle.java.home=${jdk}"
-        "-Pandroid.aapt2FromMavenOverride=${sdk}/build-tools/${buildTools}/aapt2"
-        "-Pkotlin.compiler.execution.strategy=in-process"
-        "-Ptarget-platform=${lib.concatStringsSep "," platforms}"
-        "-Ptree-shake-icons=true"
-        "--init-script=${settings platforms}"
-      ];
+        gradleBuildTask = "assembleRelease";
+        gradleUpdateTask = "assembleRelease";
+        enableParallelBuilding = false;
+        enableParallelUpdating = false;
 
-      gradleBuildTask = "assembleRelease";
-      gradleUpdateTask = "assembleRelease";
-      enableParallelBuilding = false;
-      enableParallelUpdating = false;
+        preBuild = ''
+          ${prepare}
+          gradleFlagsArray+=(
+            "--project-cache-dir=$NIX_BUILD_TOP/gradle-project"
+            "-Pkotlin.project.persistent.dir=$NIX_BUILD_TOP/kotlin"
+            # The app's own settings are for a machine that does nothing else.
+            "-Dorg.gradle.jvmargs=-Xmx3G -XX:MaxMetaspaceSize=1G -XX:ReservedCodeCacheSize=256m"
+          )
+          defines=()
+          for define in ${
+            lib.escapeShellArgs (lib.mapAttrsToList (define: value: "${define}=${value}") defines)
+          }; do
+            defines+=("$(printf %s "$define" | base64 --wrap 0)")
+          done
+          if [ "''${#defines[@]}" != 0 ]; then
+            gradleFlagsArray+=("-Pdart-defines=$(IFS=,; echo "''${defines[*]}")")
+          fi
+          ${
+            if project == "android" then
+              prepareOwn number
+            else
+              ''
+                # Only the app's own folder may be written to from the start.
+                chmod -R u+w "$NIX_BUILD_TOP/source"
+                version=$(sed -n 's/^version: *//p' pubspec.yaml)
+                printf '%s\n' "flutter.sdk=${flutter}" "sdk.dir=${sdk}" "flutter.versionName=''${version%+*}" \
+                  flutter.versionCode=${
+                    toString (if number != null then number else 1)
+                  } >${project}/local.properties
+              ''
+          }
+          app=$PWD
+          cd ${project}
+        '';
+        postBuild = ''cd "$app"'';
 
-      preBuild = ''
-        ${prepare}
-        gradleFlagsArray+=(
-          "--project-cache-dir=$NIX_BUILD_TOP/gradle-project"
-          "-Pkotlin.project.persistent.dir=$NIX_BUILD_TOP/kotlin"
-          # The app's own settings are for a machine that does nothing else.
-          "-Dorg.gradle.jvmargs=-Xmx3G -XX:MaxMetaspaceSize=1G -XX:ReservedCodeCacheSize=256m"
-        )
-        defines=()
-        for define in ${
-          lib.escapeShellArgs (lib.mapAttrsToList (define: value: "${define}=${value}") defines)
-        }; do
-          defines+=("$(printf %s "$define" | base64 --wrap 0)")
-        done
-        if [ "''${#defines[@]}" != 0 ]; then
-          gradleFlagsArray+=("-Pdart-defines=$(IFS=,; echo "''${defines[*]}")")
-        fi
-        # Flutter wants a wrapper to be there, and does not run it.
-        printf '#!%s\nexit 1\n' ${pkgs.runtimeShell} >android/gradlew
-        chmod +x android/gradlew
-        flutter build apk --release --config-only ${
-          lib.optionalString (number != null) "--build-number=${toString number}"
-        }
-
-        # Gradle writes beside the sources of a plugin.
-        if [ -e .flutter-plugins-dependencies ]; then
-          plugins="$NIX_BUILD_TOP/plugins"
-          mkdir -p "$plugins"
-          jq -r '.plugins.android[] | "\(.name)\t\(.path)"' .flutter-plugins-dependencies |
-            while IFS=$'\t' read -r plugin path; do
-              cp -rL "$path" "$plugins/$plugin"
-              chmod -R u+w "$plugins/$plugin"
-            done
-          jq --arg plugins "$plugins" \
-            '.plugins.android |= map(.path = "\($plugins)/\(.name)/")' \
-            .flutter-plugins-dependencies >"$NIX_BUILD_TOP/plugins.json"
-          mv "$NIX_BUILD_TOP/plugins.json" .flutter-plugins-dependencies
-        fi
-        cd android
-      '';
-      postBuild = "cd ..";
-
-      dontDartBuild = true;
-      dontDartInstall = true;
-      # It is for a phone, and nothing in it is for this machine.
-      dontFixup = true;
-      installPhase = ''
-        runHook preInstall
-        install -Dm644 build/app/outputs/apk/release/app-release-unsigned.apk "$out/${name}.apk"
-        runHook postInstall
-      '';
-    });
+        dontDartBuild = true;
+        dontDartInstall = true;
+        # It is for a phone, and nothing in it is for this machine.
+        dontFixup = true;
+        installPhase = ''
+          runHook preInstall
+          install -Dm644 ${
+            if project == "android" then "build/app/outputs" else "${project}/app/build/outputs"
+          }/apk/release/app-release-unsigned.apk "$out/${name}.apk"
+          runHook postInstall
+        '';
+      }
+    );
 }

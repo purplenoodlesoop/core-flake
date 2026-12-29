@@ -64,8 +64,8 @@ project with two Kelp parts the part's name comes first.
 | `parts` | Files of parts |
 | `nixos` | The project's module for NixOS, which becomes `nixosModules.default` |
 | `home` | The one for home-manager, `homeManagerModules.default` |
-| `format` | Formatters of languages that no part brings: `pkgs: { haskell = { files = "*.hs"; run = "fourmolu --mode inplace"; tools = [ pkgs.fourmolu ]; }; }` |
-| `ci` | `{ }` for GitHub's machines, `{ runner = "name"; }` for the project's own, `null` for no workflow. `branch` is the one that is checked and released from,if it is not `main`, and `branches` has patterns of others that are checked |
+| `format` | Formatters of languages that no part brings: `pkgs: { haskell = { files = "*.hs"; run = "fourmolu --mode inplace"; tools = [ pkgs.fourmolu ]; }; }`. `rules` are the files that tell one its rules, by their paths |
+| `ci` | `{ }` for GitHub's machines, `{ runner = "name"; }` for the project's own, `null` for no workflow. `branch` is the one that is checked and released from, if it is not `main`, and `branches` has patterns of others that are checked |
 | `systems` | aarch64-darwin, aarch64-linux and x86_64-linux, unless it says otherwise |
 | `flake` | What else a flake may say: `lib`, `templates` |
 
@@ -117,6 +117,9 @@ An app, or without `targets` a package. The check `name` is its format, analysis
 | `patches` | `{ package = "script"; }`: packages of pub that need a change |
 | `defines` | What the code reads with `String.fromEnvironment` |
 | `libraries` | C libraries that the app and its tests load |
+| `packages` | Other parts of this kind that it depends on by their path |
+| `gradleProject` | The folder of the Gradle project, where that is an Android app of its own around this one and not the folder `android` |
+| `beforeTests` | A script that runs in the package right before its tests, in the same shell |
 
 `pubspec.lock.json` and `android/deps.json` are the lock files that Nix reads, and `deps` writes both. The
 first `android/deps.json` is `{}`. A task that needs Flutter in the working tree has `flutter.sdk` among its

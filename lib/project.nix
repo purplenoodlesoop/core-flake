@@ -18,7 +18,7 @@ in
   # is what the project has for that machine.
   nixos ? null,
   home ? null,
-  # Formatters of languages that no part brings: pkgs: { name = { files; run; tools; }; }.
+  # Formatters of languages that no part brings: pkgs: { name = { files; run; tools; rules; }; }.
   format ? _: { },
   # {} for GitHub's machines, { runner = "name"; } for one of the project's own, null for no workflow.
   # With { branch = "name"; } it is about another branch than main, and { branches = [ "pattern" ]; }

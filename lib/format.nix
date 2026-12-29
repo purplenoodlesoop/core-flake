@@ -19,10 +19,13 @@ let
       lib.hasSuffix (lib.removePrefix "*" pattern) file.name
     else
       file.name == pattern;
+  # The files that a formatter is told its rules by come along.
+  rules = lib.concatMap (each: each.rules or [ ]) (lib.attrValues formatters);
   source = toSource {
     inherit root;
     fileset = unions (
-      lib.concatMap (each: map (pattern: fileFilter (matches pattern) root) (patterns each)) (
+      map (rule: root + "/${rule}") rules
+      ++ lib.concatMap (each: map (pattern: fileFilter (matches pattern) root) (patterns each)) (
         lib.attrValues formatters
       )
     );
