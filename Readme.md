@@ -119,6 +119,7 @@ An app, or without `targets` a package. The check `name` is its format, analysis
 | `libraries` | C libraries that the app and its tests load |
 | `packages` | Other parts of this kind that it depends on by their path |
 | `gradleProject` | The folder of the Gradle project, where that is an Android app of its own around this one and not the folder `android` |
+| `processors` | Those that an APK is for, `[ "android-arm64" ]` unless it says otherwise. Flutter has `"android-arm"` and `"android-x64"` too |
 | `beforeTests` | A script that runs in the package right before its tests, in the same shell |
 
 `pubspec.lock.json` and `android/deps.json` are the lock files that Nix reads, and `deps` writes both. The

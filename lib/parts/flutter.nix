@@ -34,6 +34,8 @@
   # The folder of the Gradle project, if that is an app of its own around this one and not the folder
   # `android`.
   gradleProject ? src + "/android",
+  # The processors that an APK is for, as Flutter calls them.
+  processors ? [ "android-arm64" ],
   # A script that runs in the package right before its tests, in the same shell.
   beforeTests ? "",
 }:
@@ -323,6 +325,7 @@ let
         number
         ;
       source = placed "android";
+      platforms = processors;
       project = if around then upwards + gradleAt else "android";
       lock = lockJson;
       gradleLock =
