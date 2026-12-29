@@ -173,6 +173,7 @@ let
           };
           releases = {
             latest.on = "main";
+            own.on = "hand";
             version = {
               on = "tag";
               hasFiles = true;
@@ -265,6 +266,7 @@ checksOf "example" example
       mkdir -p .github/workflows
       cp ${../.github/workflows}/*.yml .github/workflows
       cp ${workflow { }} .github/workflows/made.yml
+      if grep "own:" .github/workflows/made.yml; then exit 1; fi
       cp ${
         workflow {
           runner = "own";

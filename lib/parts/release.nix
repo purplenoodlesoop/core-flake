@@ -1,7 +1,8 @@
 # release { files; }: what is published on GitHub, by the name it has there.
 #
 # On "main" the release called `name` always has what was built from the newest commit. On a "tag" each
-# tag `v...` gets a release of its own, with the files of every system that has some.
+# tag `v...` gets a release of its own, with the files of every system that has some. By "hand" it is as on
+# "main", and no job of CI publishes it, for a project that keeps its key away from GitHub.
 {
   lib,
   pkgs,
@@ -33,7 +34,7 @@ in
     ${name} = command {
       inherit name;
       about =
-        if on == "main" then
+        if on != "tag" then
           "Publish the release ${name}, if what it is made of has changed: needs GH_TOKEN, and SIGNING for an APK"
         else
           "Publish the release of a tag: needs GH_TOKEN, and SIGNING for an APK";
@@ -47,7 +48,7 @@ in
         pkgs.gnugrep
       ];
       run = ''
-        export RELEASE=${name} ON=${on} MADE=${made}
+        export RELEASE=${name} ON=${if on == "tag" then "tag" else "main"} MADE=${made}
         exec ${pkgs.bash}/bin/bash ${../release.sh} "$@"
       '';
     };
@@ -58,11 +59,12 @@ in
         lib.elem on [
           "main"
           "tag"
+          "hand"
         ]
       then
         on
       else
-        throw "core-flake: `on` of `${name}` is \"${on}\", and may be \"main\" or \"tag\"";
+        throw "core-flake: `on` of `${name}` is \"${on}\", and may be \"main\", \"tag\" or \"hand\"";
     hasFiles = here != { };
     built = pkgs.runCommandLocal "${name}-files" { } (
       ''

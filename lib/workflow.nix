@@ -33,6 +33,7 @@ let
 
   linux = each.x86_64-linux;
   onTag = release: release.on == "tag";
+  releases = lib.filterAttrs (_: release: release.on != "hand") linux.releases;
   listed = names: "[${lib.concatStringsSep ", " names}]";
 
   elsewhereJob = name: job: ''
@@ -85,7 +86,7 @@ in
     push:
       branches: ${
         listed ([ branch ] ++ map (pattern: "\"${pattern}\"") branches)
-      }${lib.optionalString (lib.any onTag (lib.attrValues linux.releases)) "\n    tags: [v*]"}
+      }${lib.optionalString (lib.any onTag (lib.attrValues releases)) "\n    tags: [v*]"}
     pull_request:
     workflow_dispatch:
 
@@ -109,7 +110,7 @@ in
 + indent (
   lib.splitString "\n" (
     lib.concatStrings (
-      lib.mapAttrsToList elsewhereJob linux.elsewhere ++ lib.mapAttrsToList releaseJob linux.releases
+      lib.mapAttrsToList elsewhereJob linux.elsewhere ++ lib.mapAttrsToList releaseJob releases
     )
   )
 )
