@@ -146,7 +146,7 @@ let
 
   # Packages that it needs stand where they do in the project, and so does an Android app around it.
   gradleAt = relative gradleProject;
-  around = gradleAt != "${at}/android";
+  around = gradleAt != relative (src + "/android");
   below = lib.attrValues (
     lib.listToAttrs (
       map (package: lib.nameValuePair package.at package) (

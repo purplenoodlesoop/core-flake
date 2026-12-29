@@ -42,6 +42,23 @@ let
     ) outputs.checks.${system};
 
   inherit (inputs.self.lib) project evalFlake;
+
+  # An app that is the whole repository.
+  alone = project {
+    inputs.self.outPath = ../example/app;
+    ci = null;
+    parts = [
+      (
+        { flutter, ... }:
+        {
+          app = flutter {
+            src = ../example/app;
+            messages = ../example/proto;
+          };
+        }
+      )
+    ];
+  };
   refuses =
     settings:
     let
@@ -175,6 +192,8 @@ checksOf "example" example
       exit 1
     '';
   };
+
+  app-alone = alone.checks.${system}.app;
 
   # What there was before, until the last project is converted.
   evalFlake-stays = check {
