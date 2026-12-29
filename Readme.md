@@ -159,7 +159,8 @@ one if the tag has a hyphen.
 
 An APK is signed when it is published and has the time of the commit as its number. The key is a folder
 that `SIGNING` names, with `keystore.jks` and `password`. On GitHub it is made of the secrets
-`SIGNING_KEYSTORE`, the keystore in base64, and `SIGNING_PASSWORD`.
+`SIGNING_KEYSTORE`, the keystore in base64, and `SIGNING_PASSWORD`. A project that has them by other names
+says so: `ci.signing = { keystore = "NAME"; password = "NAME"; }`.
 
 ## CI
 

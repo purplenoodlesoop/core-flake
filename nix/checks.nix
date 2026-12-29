@@ -251,8 +251,13 @@ checksOf "example" example
           runner = "own";
           branch = "trunk";
           branches = [ "try-*" ];
+          signing = {
+            keystore = "OWN_KEYSTORE";
+            password = "OWN_PASSWORD";
+          };
         }
       } .github/workflows/made-own.yml
+      grep -q secrets.OWN_KEYSTORE .github/workflows/made-own.yml
       actionlint .github/workflows/*.yml
     '';
   };

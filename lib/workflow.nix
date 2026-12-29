@@ -13,6 +13,11 @@
   branch ? "main",
   # Patterns for other branches, each push of which is checked too.
   branches ? [ ],
+  # The secrets on GitHub with the key that signs an APK and its password, by their names.
+  signing ? {
+    keystore = "SIGNING_KEYSTORE";
+    password = "SIGNING_PASSWORD";
+  },
 }:
 let
   json = value: "'${builtins.toJSON value}'";
@@ -67,8 +72,8 @@ let
           name: ${name}
           systems: ${json systems}${withRunner "    "}
         secrets:
-          SIGNING_KEYSTORE: ''${{ secrets.SIGNING_KEYSTORE }}
-          SIGNING_PASSWORD: ''${{ secrets.SIGNING_PASSWORD }}
+          SIGNING_KEYSTORE: ''${{ secrets.${signing.keystore} }}
+          SIGNING_PASSWORD: ''${{ secrets.${signing.password} }}
     '';
   indent = lib.concatMapStringsSep "\n" (line: if line == "" then line else "  ${line}");
 in
