@@ -42,16 +42,33 @@ let
   jdk = pkgs.jdk17;
   gradle = pkgs.gradle_9;
 
-  # Flutter's own Gradle plugin would sign with a key that it makes for debugging.
-  unsigned = pkgs.writeText "unsigned.gradle" ''
-    allprojects {
-      plugins.withId("com.android.application") {
-        extensions.getByName("androidComponents").finalizeDsl({ app ->
-          app.buildTypes.getByName("release").signingConfig = null
-        } as org.gradle.api.Action)
+  # Flutter's own Gradle plugin would sign with a key that it makes for debugging, and take along what
+  # plugins have for processors that the app itself is not built for.
+  settings =
+    platforms:
+    pkgs.writeText "settings.gradle" ''
+      allprojects {
+        plugins.withId("com.android.application") {
+          extensions.getByName("androidComponents").finalizeDsl({ app ->
+            app.buildTypes.getByName("release").signingConfig = null
+            app.defaultConfig.ndk.abiFilters.clear()
+            app.defaultConfig.ndk.abiFilters.addAll(${
+              builtins.toJSON (
+                map (
+                  platform:
+                  {
+                    android-arm = "armeabi-v7a";
+                    android-arm64 = "arm64-v8a";
+                    android-x64 = "x86_64";
+                  }
+                  .${platform}
+                ) platforms
+              )
+            })
+          } as org.gradle.api.Action)
+        }
       }
-    }
-  '';
+    '';
 
   # Pub's packages that come with an SDK.
   fromSdk =
@@ -131,7 +148,7 @@ in
         "-Pkotlin.compiler.execution.strategy=in-process"
         "-Ptarget-platform=${lib.concatStringsSep "," platforms}"
         "-Ptree-shake-icons=true"
-        "--init-script=${unsigned}"
+        "--init-script=${settings platforms}"
       ];
 
       gradleBuildTask = "assembleRelease";
