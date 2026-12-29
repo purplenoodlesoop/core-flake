@@ -9,6 +9,8 @@
 {
   # The label of a machine of the project's own; GitHub's are used otherwise.
   runner ? null,
+  # Each of its commits is checked, and released from.
+  branch ? "main",
 }:
 let
   json = value: "'${builtins.toJSON value}'";
@@ -39,7 +41,10 @@ let
       ${name}:
         needs: check
         if: github.event_name == 'push' && ${
-          if onTag release then "startsWith(github.ref, 'refs/tags/v')" else "github.ref == 'refs/heads/main'"
+          if onTag release then
+            "startsWith(github.ref, 'refs/tags/v')"
+          else
+            "github.ref == 'refs/heads/${branch}'"
         }
         concurrency: release-${name}
         permissions:
@@ -60,16 +65,16 @@ in
 
   on:
     push:
-      branches: [main]${lib.optionalString (lib.any onTag (lib.attrValues linux.releases)) "\n    tags: [v*]"}
+      branches: [${branch}]${lib.optionalString (lib.any onTag (lib.attrValues linux.releases)) "\n    tags: [v*]"}
     pull_request:
     workflow_dispatch:
 
   permissions:
     contents: read
 
-  # A newer push ends the run of a branch. Each commit of main has a run of its own, and waits for none.
+  # A newer push ends the run of a branch. Each commit of ${branch} has a run of its own, and waits for none.
   concurrency:
-    group: ci-''${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+    group: ci-''${{ github.ref == 'refs/heads/${branch}' && github.sha || github.ref }}
     cancel-in-progress: true
 
   jobs:

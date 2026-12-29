@@ -69,7 +69,7 @@ needless() {
   [ "$ON" = main ] || return 1
   if [ "$(gh release view "$RELEASE" --json body --jq .body 2>/dev/null | grep '^made of ' || true)" = "made of $MADE" ]; then
     echo "$RELEASE is made of the same as before: nothing to publish."
-  elif [ -n "${GITHUB_SHA:-}" ] && [ "$(gh api 'repos/{owner}/{repo}/commits/main' --jq .sha)" != "$GITHUB_SHA" ]; then
+  elif [ -n "${GITHUB_SHA:-}" ] && [ "$(gh api 'repos/{owner}/{repo}/commits/'"${GITHUB_REF_NAME:-main}" --jq .sha)" != "$GITHUB_SHA" ]; then
     echo "There is a newer commit, which publishes $RELEASE."
   else
     return 1

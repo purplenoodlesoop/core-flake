@@ -25,6 +25,7 @@
     project {
       inherit inputs;
       parts = [ ./nix/checks.nix ];
+      ci.branch = "master";
       flake = {
         lib = {
           inherit project;

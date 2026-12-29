@@ -65,7 +65,7 @@ project with two Kelp parts the part's name comes first.
 | `nixos` | The project's module for NixOS, which becomes `nixosModules.default` |
 | `home` | The one for home-manager, `homeManagerModules.default` |
 | `format` | Formatters of languages that no part brings: `pkgs: { haskell = { files = "*.hs"; run = "fourmolu --mode inplace"; tools = [ pkgs.fourmolu ]; }; }` |
-| `ci` | `{ }` for GitHub's machines, `{ runner = "name"; }` for the project's own, `null` for no workflow |
+| `ci` | `{ }` for GitHub's machines, `{ runner = "name"; }` for the project's own, `null` for no workflow. `branch` is the one that is checked and released from, if it is not `main` |
 | `systems` | aarch64-darwin, aarch64-linux and x86_64-linux, unless it says otherwise |
 | `flake` | What else a flake may say: `lib`, `templates` |
 
@@ -144,7 +144,7 @@ Files that are made and also committed. `generate` writes them, and the check `g
 ### `release { files; }`
 
 What is published on GitHub, by its name there. With `on = "main"`, which is the default, the release `name`
-always has what was built from the newest commit of main, and nothing happens when what its files are made
+always has what was built from the newest commit, and nothing happens when what its files are made
 of did not change. With `on = "tag"` each tag `v...` gets a release with the files of every system.
 
 An APK is signed when it is published and has the time of the commit as its number. The key is a folder

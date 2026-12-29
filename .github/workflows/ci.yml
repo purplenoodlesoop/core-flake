@@ -3,16 +3,16 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A newer push ends the run of a branch. Each commit of main has a run of its own, and waits for none.
+# A newer push ends the run of a branch. Each commit of master has a run of its own, and waits for none.
 concurrency:
-  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  group: ci-${{ github.ref == 'refs/heads/master' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:
