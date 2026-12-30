@@ -129,7 +129,8 @@ puts the bindings and `files` there. `flutter.sdkFor [ "macos" ]` is the same fo
 ### `machine { nodes; testScript; }`
 
 A test on virtual machines, as nixpkgs' `runNixOSTest` takes it. It is there on Linux and has a job of its
-own.
+own. Several share one with `job = "machines";`: its programs are then built once, and the tests run one
+after another.
 
 ### `check { run; }`
 
@@ -170,7 +171,12 @@ says so: `ci.signing = { keystore = "NAME"; password = "NAME"; }`.
 `generate` writes `.github/workflows/ci.yml`. Each machine, each app and each of its packages, and the release
 builds of a Kelp part have a job of their own; all else is the job `checks`. What a run built and no public
 cache has is kept, so the next run builds only what changed. An APK is built in two steps, the second of which
-has only the Dart code of the app itself, and a release takes it from the job that checked it.
+has only the Dart code of the app itself.
+
+Nothing is checked twice either: a job that passed says so by its derivation, with what it built, and no later run
+repeats it, on whatever branch, nor on main after a merge. A tag, and a run that somebody starts, take nobody's word
+and test on all machines again. A release takes its APK from the job that checked it, by the same derivation, be it in
+this run or in the one that it passed in, and fails where there is none.
 
 The workflow calls core-flake at the revision in the project's `flake.lock`, so after `nix flake update
 core-flake` comes `nix run .#generate`.

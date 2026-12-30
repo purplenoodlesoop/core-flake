@@ -141,6 +141,8 @@ let
               commands = { };
               # Checks by the job of CI that runs them; the others are in the job `checks`.
               jobs = { };
+              # Those of the checks that are tests on virtual machines.
+              machines = [ ];
               # Files for the working tree: { path; from; how; }.
               generated = [ ];
               # Commands that `generate` runs at its end, and those of `deps`.
@@ -224,6 +226,13 @@ let
     ++ map (part: part.checks) all
   );
 
+  # The jobs that do nothing but test on virtual machines.
+  machines = lib.attrNames (
+    lib.filterAttrs (
+      _: names: names != [ ] && lib.subtractLists (lib.concatMap (part: part.machines) all) names == [ ]
+    ) jobs
+  );
+
   named = lib.concatLists (lib.attrValues jobs);
   absent = lib.subtractLists (lib.attrNames checks) named;
   ci =
@@ -264,11 +273,12 @@ let
     };
     ci = context.command {
       name = "ci";
-      about = "Run a job of CI: ci <job> <directory that keeps what was built> [all jobs, as JSON]";
+      about = "Run a job of CI: ci <job> <directory that keeps what was built> [all jobs, as JSON] [directory with more that was built]";
       tools = [
         # The one of macOS does not know the functions of this one.
         pkgs.bash
         pkgs.coreutils
+        pkgs.curl
         pkgs.findutils
         pkgs.gnugrep
         pkgs.jq
@@ -276,6 +286,7 @@ let
       ];
       run = ''
         export PARTS=${lib.escapeShellArg (builtins.toJSON (lib.attrNames ci))}
+        export MACHINES=${lib.escapeShellArg (builtins.toJSON machines)}
         export SYSTEM=${system}
         exec ${pkgs.bash}/bin/bash ${./modules/ci.sh} "$@"
       '';
