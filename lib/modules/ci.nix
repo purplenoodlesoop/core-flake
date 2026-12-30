@@ -48,6 +48,7 @@ in
         export PATH=${
           lib.makeBinPath [
             pkgs.coreutils
+            pkgs.curl
             pkgs.findutils
             pkgs.gnugrep
             pkgs.jq

@@ -67,6 +67,7 @@ let
         }
         concurrency: release-${name}
         permissions:
+          actions: read
           contents: write
         uses: ${called "release"}
         with:
@@ -92,7 +93,9 @@ in
     pull_request:
     workflow_dispatch:
 
+  # What passed in another run is asked of its artifacts.
   permissions:
+    actions: read
     contents: read
 
   # A newer push ends the run of a branch. Each commit of ${branch} has a run of its own, and waits for none.
