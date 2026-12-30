@@ -1,0 +1,84 @@
+/// The manifest of an Android app as it lies in an APK: chunks, each with its kind, the size of its
+/// header and its whole size, and all numbers with the lowest byte first.
+/// https://android.googlesource.com/platform/frameworks/base/+/main/libs/androidfw/include/androidfw/ResourceTypes.h
+
+import Std.Array
+import Std.Bits (Bits)
+import Std.Bytes (Bytes)
+import Std.Int
+import Std.UInt8
+
+type Refused = OutOfRange(Int number) | NoNumber | NotPlain | Broken
+
+String errorMessage(Refused refused) {
+  match refused {
+    OutOfRange(number) -> "Android takes no app with the number ${number}.",
+    NoNumber -> "The manifest has no number.",
+    NotPlain -> "The number in the manifest is not a plain one.",
+    Broken -> "The manifest ends too early."
+  }
+}
+
+/// The largest `android:versionCode` that an app may have.
+Int largest = 2_100_000_000
+
+// Kinds of chunks, the attribute's id among Android's resources, and the type of a decimal number.
+
+Int _ids = 0x0180
+
+Int _startOfElement = 0x0102
+
+Int _versionCode = 0x0101021B
+
+Int _decimal = 0x10
+
+/// The same manifest with another `android:versionCode`. Only its four bytes change.
+Bytes numbered[Fail<Refused>](Bytes manifest, Int number) {
+  if number < 1 || number > largest { fail(OutOfRange(number)) }
+  at = _numberAt(manifest)
+  bytes = [0, 8, 16, 24].filterMap((bits) -> UInt8.fromInt(number.shiftRight(bits).and(0xFF)))
+  manifest.slice(0, at) ++ Bytes.fromArray(bytes) ++ manifest.slice(at + 4, manifest.length())
+}
+
+Int _numberAt[Fail<Refused>](Bytes manifest) {
+  first = _read(manifest, 2, 2)
+  name = _nameOfNumber(manifest, _find(manifest, first, _ids))
+  // The first element is <manifest>, and has the number.
+  element = _find(manifest, first, _startOfElement)
+  body = element + _read(manifest, element + 2, 2)
+  start = body + _read(manifest, body + 8, 2)
+  each = _read(manifest, body + 10, 2)
+  attribute = Array.range(0, _read(manifest, body + 12, 2))
+    .map((index) -> start + index * each)
+    .find((at) -> _read(manifest, at + 4, 4) == name)
+    .orFail(NoNumber)
+  if _read(manifest, attribute + 15, 1) != _decimal { fail(NotPlain) }
+  attribute + 16
+}
+
+/// Attributes name themselves by their place among the ids.
+Int _nameOfNumber[Fail<Refused>](Bytes manifest, Int ids) {
+  start = ids + _read(manifest, ids + 2, 2)
+  end = ids + _read(manifest, ids + 4, 4)
+  Array.range(0, (end - start) / 4)
+    .find((index) -> _read(manifest, start + index * 4, 4) == _versionCode)
+    .orFail(NoNumber)
+}
+
+/// Where the first chunk of this kind begins, from a chunk on.
+Int _find[Fail<Refused>](Bytes manifest, Int at, Int kind) {
+  if at >= manifest.length() { fail(NoNumber) }
+  if _read(manifest, at, 2) == kind {
+    at
+  } else {
+    size = _read(manifest, at + 4, 4)
+    if size < 8 { fail(Broken) }
+    _find(manifest, at + size, kind)
+  }
+}
+
+Int _read[Fail<Refused>](Bytes bytes, Int at, Int size) {
+  part = bytes.slice(at, at + size)
+  if part.length() < size { fail(Broken) }
+  part.toArray().reverse().fold(0, (sum, byte) -> sum * 256 + Int.fromUInt8(byte))
+}

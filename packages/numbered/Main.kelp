@@ -1,0 +1,29 @@
+/// The manifest of an APK under another number: `numbered <manifest> <number> <new manifest>`.
+
+import Std.File (FileError)
+import Std.Int
+import Std.Process
+import Manifest (Refused)
+
+main[Go]() {
+  match Process.arguments() {
+    [from, text, to] -> match Int.parse(text) {
+      Some(number) -> write(from, number, to),
+      None -> refuse("${text} is not a number.")
+    },
+    else -> refuse("usage: numbered <manifest> <number> <new manifest>")
+  }
+}
+
+write[Go](String from, Int number, String to) {
+  match File.writeBytes(to, Manifest.numbered(File.readBytes(from), number)) {
+    Fail.raise(error) -> abort refuse(error.errorMessage()),
+    Fail.raise(error) -> abort refuse(Manifest.errorMessage(error)),
+    else -> ()
+  }
+}
+
+refuse[Go](String why) {
+  Process.printError(why)
+  Process.exit(1)
+}

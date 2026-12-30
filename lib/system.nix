@@ -41,7 +41,7 @@ let
         throw "core-flake: ${toString path} is not in the project";
     protocol = import ./protocol.nix { inherit lib; };
     flutterSdk = import ./flutter-sdk.nix { inherit lib pkgs; };
-    android = import ./android.nix { inherit pkgs nixpkgs; };
+    android = import ./android.nix { inherit pkgs nixpkgs kelp; };
     command = import ./command.nix { inherit lib pkgs; };
   };
 
@@ -70,6 +70,8 @@ let
         __functor = _: kinds.flutter;
         # `flutter` and `dart` for the tools of a task, on a Mac too.
         sdk = context.flutterSdk;
+        # The same for some platforms alone, which is gigabytes less to fetch: [ "macos" ].
+        sdkFor = platforms: import ./flutter-sdk.nix { inherit lib pkgs platforms; };
         # Android's compilers, for a library that the app brings along.
         ndk = "${context.android.sdk}/ndk/${context.android.ndkVersion}";
       };
@@ -228,9 +230,14 @@ let
     if absent != [ ] then
       throw "core-flake: a CI job names the checks ${lib.concatStringsSep ", " absent}, which are not there"
     else
-      lib.mapAttrs (job: names: pkgs.linkFarm "ci-${job}" (lib.genAttrs names (name: checks.${name}))) (
-        jobs // { checks = lib.subtractLists named (lib.attrNames checks); }
-      );
+      lib.mapAttrs (
+        job: names:
+        pkgs.linkFarm "ci-${job}" (
+          lib.genAttrs names (name: checks.${name})
+          # What such a job runs is kept like what it checks.
+          // lib.genAttrs (elsewhere.${job}.runs or [ ]) (name: commands.${name})
+        )
+      ) (jobs // { checks = lib.subtractLists named (lib.attrNames checks); });
 
   commands = join "command" (map (part: part.commands) all) // {
     generate = generated.command;

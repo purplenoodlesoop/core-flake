@@ -1,0 +1,74 @@
+import Std.Array
+import Std.Bits (Bits)
+import Std.Bytes (Bytes)
+import Std.Test
+import Std.UInt8
+import Manifest (Refused)
+
+Bytes little(Int value, Int size) {
+  Bytes.fromArray(
+    Array.range(0, size).filterMap((at) -> UInt8.fromInt(value.shiftRight(8 * at).and(0xFF)))
+  )
+}
+
+Bytes chunk(Int kind, Bytes header, Bytes body) {
+  headerSize = 8 + header.length()
+  little(kind, 2) ++
+    little(headerSize, 2) ++
+    little(headerSize + body.length(), 4) ++
+    header ++
+    body
+}
+
+Bytes attribute(Int name, Int kind, Int value) {
+  little(1, 4) ++
+    little(name, 4) ++
+    little(0xFFFFFFFF, 4) ++
+    little(8, 2) ++
+    little(0, 1) ++
+    little(kind, 1) ++
+    little(value, 4)
+}
+
+/// Texts, two ids of which the second is that of the number, and an element with both attributes.
+Bytes manifest(Int secondId, Int kind, Int number) {
+  attributes = attribute(0, 0x10, 7) ++ attribute(1, kind, number)
+  element = little(0, 8) ++ little(20, 2) ++ little(20, 2) ++ little(2, 2) ++ little(0, 6)
+  chunk(
+    0x0003,
+    Bytes.fromString(""),
+    chunk(0x0001, little(0, 20), Bytes.fromString("text")) ++
+      chunk(0x0180, Bytes.fromString(""), little(0x01010000, 4) ++ little(secondId, 4)) ++
+      chunk(0x0102, little(0, 8), element ++ attributes) ++
+      chunk(0x0103, little(0, 8), little(0, 8))
+  )
+}
+
+Bytes plain(Int number) {
+  manifest(0x0101021B, 0x10, number)
+}
+
+onlyTheNumberChanges[Test]() {
+  Test.forAllOf(Test.between(1, Manifest.largest + 1), (number) ->
+    Test.assertEqual(Ok(plain(number)), try(() -> Manifest.numbered(plain(1), number)))
+  )
+}
+
+whatIsNoNumberForAndroidIsRefused[Test]() {
+  [0, Manifest.largest + 1].forEach((number) -> Test.assertEqual(
+    Err(Manifest.OutOfRange(number)),
+    try(() -> Manifest.numbered(plain(1), number))
+  ))
+}
+
+aManifestThatIsNotUnderstoodIsRefused[Test]() {
+  Test.assertEqual(
+    Err(Manifest.NoNumber),
+    try(() -> Manifest.numbered(manifest(0x01010001, 0x10, 1), 2))
+  )
+  Test.assertEqual(
+    Err(Manifest.NotPlain),
+    try(() -> Manifest.numbered(manifest(0x0101021B, 0x01, 1), 2))
+  )
+  Test.assertEqual(Err(Manifest.Broken), try(() -> Manifest.numbered(plain(1).slice(0, 100), 2)))
+}

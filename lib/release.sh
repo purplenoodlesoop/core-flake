@@ -4,6 +4,7 @@
 #   release.sh files <folder>     only build and sign this system's files
 #   release.sh publish <folder>   only publish what lies there, from any system
 #
+# KEPT may name the folder that `ci` kept what it built in (modules/ci.sh), and nothing of that is built again.
 # RELEASE is the part's name, ON "main", "tag" or "hand", and MADE what the files are made of.
 set -euo pipefail
 
@@ -24,8 +25,11 @@ sign() {
 }
 
 files() {
-  local built
-  built=$(nix build --accept-flake-config --no-link --print-out-paths --print-build-logs ".#releases.$RELEASE")
+  local built options=()
+  if [ -e "${KEPT:-none}/nix-cache-info" ]; then
+    options=(--option extra-substituters "file://$KEPT?trusted=true&priority=10 file://$KEPT-settled?trusted=true&priority=10")
+  fi
+  built=$(nix build --accept-flake-config "${options[@]}" --no-link --print-out-paths --print-build-logs ".#releases.$RELEASE")
   mkdir -p "$1"
   for file in "$built"/*; do
     case $file in

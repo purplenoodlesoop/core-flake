@@ -33,7 +33,7 @@ let
         run = "ln -s ${made} $out";
         job =
           if lib.hasPrefix "app" name then
-            "${prefix}-${name}"
+            "${prefix}-${lib.removeSuffix "-signs" name}"
           else if name == "service" then
             "${prefix}-machine"
           else
@@ -186,7 +186,10 @@ let
             };
           };
           releases = {
-            latest.on = "main";
+            latest = {
+              on = "main";
+              part = "app-apk";
+            };
             own.on = "hand";
             version = {
               on = "tag";

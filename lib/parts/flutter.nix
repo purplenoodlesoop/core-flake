@@ -38,6 +38,9 @@
   processors ? [ "android-arm64" ],
   # A script that runs in the package right before its tests, in the same shell.
   beforeTests ? "",
+  # How many parts its tests are split into, by their files, each with a job of CI to itself. The first one has
+  # the format and the analysis too, and `beforeTests` knows from $part which it is in.
+  testParts ? 1,
 }:
 name:
 let
@@ -121,7 +124,7 @@ let
 
   # A change of one platform's folder is nothing to the other builds.
   ownSource =
-    target:
+    target: without:
     let
       others = lib.remove target platforms ++ [
         ".dart_tool"
@@ -133,7 +136,7 @@ let
         filter =
           path: type:
           lib.cleanSourceFilter path type
-          && !(lib.elem (lib.removePrefix "${toString src}/" (toString path)) others);
+          && !(lib.elem (lib.removePrefix "${toString src}/" (toString path)) (others ++ without));
       };
     in
     sourceWith tree (
@@ -143,7 +146,25 @@ let
           null
           target
         ]
+        && !(lib.any (folder: lib.hasPrefix "${folder}/" path) without)
       ) laid
+    );
+
+  # Without what is written in Dart here. Each program of it does nothing, so that what stays, the packages
+  # and the platform's own part, is built as it is for the app.
+  dartFolders = [
+    "lib"
+    "server_test"
+    "test"
+    "tool"
+  ];
+  programs = lib.filter (lib.hasSuffix ".dart") (lib.attrNames (builtins.readDir (src + "/lib")));
+  bareSource =
+    target:
+    sourceWith (ownSource target dartFolders) (
+      lib.genAttrs (map (program: "lib/${program}") programs) (
+        _: pkgs.writeText "nothing.dart" "void main() {}\n"
+      )
     );
 
   # Packages that it needs stand where they do in the project, and so does an Android app around it.
@@ -159,19 +180,22 @@ let
   isAlone = packages == [ ] && !around;
   upwards = lib.concatMapStrings (_: "../") (lib.splitString "/" at);
   sourceFor =
-    target:
+    target: bare:
+    let
+      own = if bare then bareSource target else ownSource target [ ];
+    in
     if isAlone then
-      ownSource target
+      own
     else
       pkgs.linkFarm "source-of-${name}" (
         map (package: {
           name = package.at;
-          path = package.source;
+          path = if bare then package.bare else package.source;
         }) below
         ++ [
           {
             name = at;
-            path = ownSource target;
+            path = own;
           }
         ]
         ++ lib.optional (target == "android" && around) {
@@ -183,14 +207,15 @@ let
           );
         }
       );
-  placed =
-    target:
+  placed = target: placedWith target false;
+  placedWith =
+    target: bare:
     if isAlone then
-      { src = sourceFor target; }
+      { src = sourceFor target bare; }
     else
       {
         src = pkgs.runCommandLocal "source" { } ''
-          cp -rL ${sourceFor target} "$out"
+          cp -rL ${sourceFor target bare} "$out"
         '';
         sourceRoot = "source/${at}";
       };
@@ -225,69 +250,84 @@ let
       // settings
     );
 
-  tests = build (
-    placed null
-    // {
-      pname = "${name}-tests";
-      # The one that needs no desktop, so that it is the same on Linux and on a Mac.
-      targetFlutterPlatform = "web";
-      # A Mac's sandbox lets it talk to itself only when asked.
-      __darwinAllowLocalNetworking = true;
-      # Packages may compile a library for the machine that runs the tests, and ask Xcode for its SDK. Dart
-      # lets hardly a variable through to them, so that the answer has to be in the program.
-      nativeBuildInputs = [
-        pkgs.jq
-      ]
-      ++ lib.optional pkgs.stdenv.hostPlatform.isDarwin (
-        pkgs.writeShellScriptBin "xcrun" ''
-          export DEVELOPER_DIR=${pkgs.apple-sdk}
-          ${pkgs.xcbuild.xcrun}/bin/xcrun "$@" && exit
-          # Packages that also ask for the SDK of iOS know that it is not there by Apple's status and words.
-          echo "xcrun: error: SDK cannot be located" >&2
-          exit 1
-        ''
-      );
-      buildPhase = ''
-          runHook preBuild
-          ${lib.optionalString (libraries != [ ]) ''
-            export ${
-              if pkgs.stdenv.hostPlatform.isDarwin then "DYLD_LIBRARY_PATH" else "LD_LIBRARY_PATH"
-            }=${lib.makeLibraryPath libraries}
-          ''}
-          # Here and not with the format of the tree, since it goes by the package's version of Dart, which the
-          # builder does not write down for the package itself.
-          version=$(sed -nE 's/^  sdk: *["^>= ]*([0-9]+\.[0-9]+).*/\1/p' pubspec.yaml)
-          name=$(sed -n 's/^name: *//p' pubspec.yaml)
-        jq --arg version "$version" --arg name "$name" \
-          '(.packages[] | select(.name == $name)).languageVersion = $version' \
-            .dart_tool/package_config.json >"$TMPDIR/package_config.json"
-          rm -f .dart_tool/package_config.json
-          cp "$TMPDIR/package_config.json" .dart_tool/
-          find . -regex './\(lib\|test\|tool\|bin\)/.*\.dart' -not -path './lib/gen/*' -print0 |
-            xargs -0 -r dart format --output=none --set-exit-if-changed
-          dart analyze --fatal-infos
-          ${lib.optionalString (beforeTests != "") ''
-            # What it starts ends with the build, which would wait for it.
-            endStarted() { jobs -p | xargs -r kill; }
-            exitHooks+=(endStarted)
-            failureHooks+=(endStarted)
-            ${beforeTests}
-          ''}
-          if [ -d test ]; then
-            ${
-              # The builder's `dart run`, which asks nobody for the packages.
-              if lock.packages ? flutter_test then "flutter test --no-pub" else "packageRun test"
-            } --reporter expanded
-          fi
-          runHook postBuild
-      '';
-      installPhase = ''
-        runHook preInstall
-        touch "$out"
-        runHook postInstall
-      '';
-    }
+  # `name` is the first, and `name-tests-2` the next.
+  testsIn = part: if part == 1 then name else "${name}-tests-${toString part}";
+  tests = lib.genAttrs' (lib.range 1 testParts) (
+    part: lib.nameValuePair (testsIn part) (testsOf part)
   );
+  testsOf =
+    part:
+    build (
+      placed null
+      // {
+        pname = "${name}-tests${lib.optionalString (part != 1) "-${toString part}"}";
+        # The one that needs no desktop, so that it is the same on Linux and on a Mac.
+        targetFlutterPlatform = "web";
+        # A Mac's sandbox lets it talk to itself only when asked.
+        __darwinAllowLocalNetworking = true;
+        # Packages may compile a library for the machine that runs the tests, and ask Xcode for its SDK. Dart
+        # lets hardly a variable through to them, so that the answer has to be in the program.
+        nativeBuildInputs = [
+          pkgs.jq
+        ]
+        ++ lib.optional pkgs.stdenv.hostPlatform.isDarwin (
+          pkgs.writeShellScriptBin "xcrun" ''
+            export DEVELOPER_DIR=${pkgs.apple-sdk}
+            ${pkgs.xcbuild.xcrun}/bin/xcrun "$@" && exit
+            # Packages that also ask for the SDK of iOS know that it is not there by Apple's status and words.
+            echo "xcrun: error: SDK cannot be located" >&2
+            exit 1
+          ''
+        );
+        buildPhase = ''
+            runHook preBuild
+            part=${toString part}
+            ${lib.optionalString (libraries != [ ]) ''
+              export ${
+                if pkgs.stdenv.hostPlatform.isDarwin then "DYLD_LIBRARY_PATH" else "LD_LIBRARY_PATH"
+              }=${lib.makeLibraryPath libraries}
+            ''}
+            # Here and not with the format of the tree, since it goes by the package's version of Dart, which the
+            # builder does not write down for the package itself.
+            version=$(sed -nE 's/^  sdk: *["^>= ]*([0-9]+\.[0-9]+).*/\1/p' pubspec.yaml)
+            name=$(sed -n 's/^name: *//p' pubspec.yaml)
+          jq --arg version "$version" --arg name "$name" \
+            '(.packages[] | select(.name == $name)).languageVersion = $version' \
+              .dart_tool/package_config.json >"$TMPDIR/package_config.json"
+            rm -f .dart_tool/package_config.json
+            cp "$TMPDIR/package_config.json" .dart_tool/
+            ${lib.optionalString (part == 1) ''
+              find . -regex './\(lib\|test\|tool\|bin\)/.*\.dart' -not -path './lib/gen/*' -print0 |
+                xargs -0 -r dart format --output=none --set-exit-if-changed
+              dart analyze --fatal-infos
+            ''}
+            ${lib.optionalString (beforeTests != "") ''
+              # What it starts ends with the build, which would wait for it.
+              endStarted() { jobs -p | xargs -r kill; }
+              exitHooks+=(endStarted)
+              failureHooks+=(endStarted)
+              ${beforeTests}
+            ''}
+            if [ -d test ]; then
+              tests=(${
+                lib.optionalString (testParts != 1) ''
+                  $(find test -name '*_test.dart' | LC_ALL=C sort | awk 'NR % ${toString testParts} == ${toString (part - 1)}')
+                ''
+              })
+              ${
+                # The builder's `dart run`, which asks nobody for the packages.
+                if lock.packages ? flutter_test then "flutter test --no-pub" else "packageRun test"
+              } --reporter expanded "''${tests[@]}"
+            fi
+            runHook postBuild
+        '';
+        installPhase = ''
+          runHook preInstall
+          touch "$out"
+          runHook postInstall
+        '';
+      }
+    );
 
   linux = build (
     placed "linux"
@@ -315,30 +355,21 @@ let
 
   # A lock file that is not there yet is empty, so that `deps` can write the first one.
   gradleLock = gradleProject + "/deps.json";
-  apkWith =
-    number:
-    android.apk {
-      inherit
-        name
-        defines
-        customSourceBuilders
-        number
-        ;
-      source = placed "android";
-      platforms = processors;
-      project = if around then upwards + gradleAt else "android";
-      lock = lockJson;
-      gradleLock =
-        if builtins.pathExists gradleLock then
-          gradleLock
-        else
-          throw "core-flake: ${gradleAt}/deps.json is not there yet: echo '{}' > ${gradleAt}/deps.json, git add it, and nix run .#deps -- ${name}";
-    };
-  # A release has a number that grows, the time of the commit, and is built only for that: each commit
-  # would build another APK otherwise.
-  apk = apkWith null // {
-    numbered = apkWith (inputs.self.lastModified or 1);
+  apk = android.apk {
+    inherit name defines customSourceBuilders;
+    source = placed "android";
+    bare = placedWith "android" true;
+    platforms = processors;
+    project = if around then upwards + gradleAt else "android";
+    lock = lockJson;
+    gradleLock =
+      if builtins.pathExists gradleLock then
+        gradleLock
+      else
+        throw "core-flake: ${gradleAt}/deps.json is not there yet: echo '{}' > ${gradleAt}/deps.json, git add it, and nix run .#deps -- ${name}";
   };
+  # A release has a number that grows, the time of the commit.
+  apkNumbered = number: android.numbered { inherit name apk number; };
 
   macos = command {
     name = "${name}-macos";
@@ -372,7 +403,12 @@ let
   built =
     lib.optionalAttrs (has "linux" && pkgs.stdenv.hostPlatform.isLinux) { inherit linux; }
     // lib.optionalAttrs (has "web") { inherit web; }
-    // lib.optionalAttrs (has "android" && system == "x86_64-linux") { inherit apk; };
+    // lib.optionalAttrs (has "android" && system == "x86_64-linux") {
+      apk = apk // {
+        numbered = apkNumbered (inputs.self.lastModified or 1);
+        job = "${name}-apk";
+      };
+    };
   outputs = lib.mapAttrs' (target: lib.nameValuePair "${name}-${target}") built;
 
   generatesCode = lock.packages ? build_runner;
@@ -386,18 +422,33 @@ in
     // built
     // {
       inherit
-        tests
         lay
         at
         below
         ;
-      source = ownSource null;
+      tests = tests.${name};
+      source = ownSource null [ ];
+      bare = bareSource null;
     };
   packages = outputs;
-  checks = outputs // {
-    ${name} = tests;
-  };
-  jobs = lib.mapAttrs (check: _: [ check ]) (outputs // { ${name} = tests; });
+  checks =
+    outputs
+    // tests
+    # As it is published, here with the largest number that there is.
+    // lib.optionalAttrs (built ? apk) {
+      "${name}-apk-signs" = android.signs {
+        inherit name;
+        apk = apkNumbered 2100000000;
+      };
+    };
+  jobs =
+    lib.mapAttrs (check: _: [ check ]) (outputs // tests)
+    // lib.optionalAttrs (built ? apk) {
+      "${name}-apk" = [
+        "${name}-apk"
+        "${name}-apk-signs"
+      ];
+    };
   commands = lib.optionalAttrs (has "macos") { "${name}-macos" = macos; };
 
   # Nix reads JSON alone.
@@ -443,7 +494,7 @@ in
     # be wrong. Only lint asks for them, and does without.
     ${name} = pkgs.writeShellScriptBin "gradle-lock" ''
       set -euo pipefail
-      ${(apkWith null).mitmCache.updateScript}
+      ${apk.mitmCache.updateScript}
       lock=${lib.escapeShellArg "${gradleAt}/deps.json"}
       ${lib.getExe pkgs.jq} --indent 1 'with_entries(.value |=
         if type == "object" then

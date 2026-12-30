@@ -118,11 +118,12 @@ An app, or without `targets` a package. The check `name` is its format, analysis
 | `gradleProject` | The folder of the Gradle project, where that is an Android app of its own around this one and not the folder `android` |
 | `processors` | Those that an APK is for, `[ "android-arm64" ]` unless it says otherwise. Flutter has `"android-arm"` and `"android-x64"` too |
 | `beforeTests` | A script that runs in the package right before its tests, in the same shell |
+| `testParts` | How many jobs of CI its tests are spread over, by their files. `beforeTests` finds in `$part` which one it is in |
 
 `pubspec.lock.json` and `android/deps.json` are the lock files that Nix reads, and `deps` writes both. The
 first `android/deps.json` is `{}`. A task that needs Flutter in the working tree has `flutter.sdk` among its
 `tools`, which on a Mac is a copy that Xcode's build may write to, and `parts.name.lay`, whose program `lay-name`
-puts the bindings and `files` there. For what Xcode is asked directly, `flutter-root` prints where that copy is.
+puts the bindings and `files` there. `flutter.sdkFor [ "macos" ]` is the same for some platforms alone, and gigabytes smaller. For what Xcode is asked directly, `flutter-root` prints where that copy is.
 `flutter.ndk` has Android's compilers, for a library that the app brings along.
 
 ### `machine { nodes; testScript; }`
@@ -168,8 +169,11 @@ says so: `ci.signing = { keystore = "NAME"; password = "NAME"; }`.
 
 `generate` writes `.github/workflows/ci.yml`. Each machine, each app and each of its packages, and the release
 builds of a Kelp part have a job of their own; all else is the job `checks`. What a run built and no public
-cache has is kept, so the next run builds only what changed. The workflow calls core-flake at the
-revision in the project's `flake.lock`, so after `nix flake update core-flake` comes `nix run .#generate`.
+cache has is kept, so the next run builds only what changed. An APK is built in two steps, the second of which
+has only the Dart code of the app itself, and a release takes it from the job that checked it.
+
+The workflow calls core-flake at the revision in the project's `flake.lock`, so after `nix flake update
+core-flake` comes `nix run .#generate`.
 
 ## One input
 

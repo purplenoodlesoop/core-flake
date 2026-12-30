@@ -24,7 +24,10 @@
     in
     project {
       inherit inputs;
-      parts = [ ./nix/checks.nix ];
+      parts = [
+        ./nix/checks.nix
+        ./nix/numbered.nix
+      ];
       ci.branch = "master";
       flake = {
         lib = {

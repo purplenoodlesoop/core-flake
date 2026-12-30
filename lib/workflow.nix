@@ -71,7 +71,9 @@ let
         uses: ${called "release"}
         with:
           name: ${name}
-          systems: ${json systems}${withRunner "    "}
+          systems: ${json systems}${
+            lib.optionalString ((release.part or "") != "") "\n    part: ${release.part}"
+          }${withRunner "    "}
         secrets:
           SIGNING_KEYSTORE: ''${{ secrets.${signing.keystore} }}
           SIGNING_PASSWORD: ''${{ secrets.${signing.password} }}

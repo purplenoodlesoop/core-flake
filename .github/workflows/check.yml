@@ -34,9 +34,6 @@ jobs:
         part: ${{ fromJSON(inputs.parts) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The Android SDK of Nix needs the room.
-      - if: ${{ !inputs.runner && endsWith(matrix.part, '-apk') }}
-        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache
       # The store of its own machine keeps what was built.
       - if: ${{ inputs.runner }}
         run: nix build --accept-flake-config --keep-going --no-link --print-build-logs '.#ci.x86_64-linux.${{ matrix.part }}'
@@ -48,8 +45,17 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/built
-          key: built-[${{ matrix.part }}]-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: built-[${{ matrix.part }}]-
+          key: made-[${{ matrix.part }}]-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: made-[${{ matrix.part }}]-
+      - if: ${{ !inputs.runner }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/built-settled
+          key: settled-[${{ matrix.part }}]-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: settled-[${{ matrix.part }}]-
+      # `nix run` would fetch them one after the other.
+      - if: ${{ !inputs.runner }}
+        run: nix flake prefetch-inputs --accept-flake-config
       - id: ci
         if: ${{ !inputs.runner }}
         run: nix run --accept-flake-config .#ci -- ${{ matrix.part }} ~/built '${{ inputs.parts }}'
@@ -58,4 +64,9 @@ jobs:
         if: ${{ !cancelled() && !inputs.runner && steps.ci.outputs.new == 'true' }}
         with:
           path: ~/built
-          key: built-[${{ matrix.part }}]-${{ github.run_id }}-${{ github.run_attempt }}
+          key: made-[${{ matrix.part }}]-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() && !inputs.runner && steps.ci.outputs.settled == 'true' }}
+        with:
+          path: ~/built-settled
+          key: settled-[${{ matrix.part }}]-${{ github.run_id }}-${{ github.run_attempt }}

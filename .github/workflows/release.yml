@@ -12,6 +12,10 @@ on:
         description: The systems that have files for it, as a JSON list
         type: string
         default: '["x86_64-linux"]'
+      part:
+        description: The job of the checks that built an APK for it, which is taken from there
+        type: string
+        default: ""
       runner:
         description: The label of the project's own machine, which has Nix; GitHub's when it is empty
         type: string
@@ -41,11 +45,27 @@ jobs:
       || fromJSON('{"x86_64-linux": "ubuntu-24.04", "aarch64-linux": "ubuntu-24.04-arm", "aarch64-darwin": "macos-15"}')[matrix.system] }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The Android SDK of Nix needs the room.
-      - if: ${{ !inputs.runner && matrix.system == 'x86_64-linux' }}
-        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache
       - if: ${{ !inputs.runner || matrix.system != 'x86_64-linux' }}
         uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - if: ${{ !inputs.runner && inputs.part }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/built
+          key: made-[${{ inputs.part }}]-${{ github.run_id }}-release
+          restore-keys: |
+            made-[${{ inputs.part }}]-${{ github.run_id }}-
+            made-[${{ inputs.part }}]-
+      - if: ${{ !inputs.runner && inputs.part }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/built-settled
+          key: settled-[${{ inputs.part }}]-${{ github.run_id }}-release
+          restore-keys: |
+            settled-[${{ inputs.part }}]-${{ github.run_id }}-
+            settled-[${{ inputs.part }}]-
+      # `nix run` would fetch them one after the other.
+      - if: ${{ !inputs.runner }}
+        run: nix flake prefetch-inputs --accept-flake-config
       - name: Put the key where SIGNING says
         env:
           KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
@@ -59,9 +79,9 @@ jobs:
           fi
       # One system publishes what it built by itself; the files of several are collected first.
       - if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        run: nix run --accept-flake-config '.#${{ inputs.name }}'
+        run: KEPT=~/built nix run --accept-flake-config '.#${{ inputs.name }}'
       - if: ${{ startsWith(github.ref, 'refs/tags/') }}
-        run: nix run --accept-flake-config '.#${{ inputs.name }}' -- files "$RUNNER_TEMP/files"
+        run: KEPT=~/built nix run --accept-flake-config '.#${{ inputs.name }}' -- files "$RUNNER_TEMP/files"
       - if: ${{ startsWith(github.ref, 'refs/tags/') }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
