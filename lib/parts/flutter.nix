@@ -376,6 +376,9 @@ let
   outputs = lib.mapAttrs' (target: lib.nameValuePair "${name}-${target}") built;
 
   generatesCode = lock.packages ? build_runner;
+
+  # In the package, of the lock file that is there now.
+  lockAsJson = "${lib.getExe pkgs.yq} . pubspec.lock >pubspec.lock.json";
 in
 {
   value =
@@ -416,12 +419,19 @@ in
       ${flutterSdk}/bin/flutter pub get
       ${flutterSdk}/bin/dart run build_runner build
     )
+  ''
+  # `pub get` writes the version of a package that lies beside this one into its lock file.
+  + ''
+    (
+      cd ${lib.escapeShellArg at}
+      ${lockAsJson}
+    )
   '';
   deps = ''
     (
       cd ${lib.escapeShellArg at}
       ${flutterSdk}/bin/flutter pub get
-      ${lib.getExe pkgs.yq} . pubspec.lock >pubspec.lock.json
+      ${lockAsJson}
     )
   ''
   # What Gradle fetches goes by the packages, so it is read once their lock file is written.

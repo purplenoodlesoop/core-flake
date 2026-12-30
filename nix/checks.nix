@@ -252,6 +252,11 @@ checksOf "example" example
       rm -r server/Greeting app/assets
       echo "stale" >app/pubspec.lock.json
       mkdir -p app/lib/gen/old
+      # As when a package that lies beside this one has another version, which `pub get` finds out.
+      sed -i '0,/version: ".*"/s//version: "0.0.1-another"/' app/pubspec.lock
+      ${program "generate"}
+      grep -q 0.0.1-another app/pubspec.lock.json
+      cp ${../example}/app/pubspec.lock app/pubspec.lock
       ${program "generate"}
       [ -e app/lib/gen/greeting/v1/greeting.pb.dart ] && [ ! -e app/lib/gen/old ]
       rm -r app/lib/gen
