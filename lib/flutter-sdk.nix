@@ -1,7 +1,16 @@
 # `flutter` and `dart` for the working tree.
-{ lib, pkgs }:
+{
+  lib,
+  pkgs,
+  # What apps are built for there; null for all that the machine can.
+  platforms ? null,
+}:
 let
-  inherit (pkgs) flutter;
+  flutter =
+    if platforms == null then
+      pkgs.flutter
+    else
+      pkgs.flutter.override { supportedTargetFlutterPlatforms = [ "universal" ] ++ platforms; };
 
   # Flutter's build for macOS thins FlutterMacOS.framework where it lies, which in the store is
   # read-only. So on a Mac the SDK is a writable copy, under the name of the store path that it is of.

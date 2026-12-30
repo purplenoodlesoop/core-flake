@@ -67,6 +67,8 @@ in
       else
         throw "core-flake: `on` of `${name}` is \"${on}\", and may be \"main\", \"tag\" or \"hand\"";
     hasFiles = here != { };
+    # The job of CI that builds an APK of it.
+    part = lib.findFirst (part: part != "") "" (map (from: from.job or "") (lib.attrValues here));
     built = pkgs.runCommandLocal "${name}-files" { } (
       ''
         mkdir "$out"

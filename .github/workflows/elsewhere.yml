@@ -36,15 +36,27 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/built
-          key: built-[${{ inputs.name }}]-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: built-[${{ inputs.name }}]-
+          key: made-[${{ inputs.name }}]-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: made-[${{ inputs.name }}]-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/built-settled
+          key: settled-[${{ inputs.name }}]-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: settled-[${{ inputs.name }}]-
+      # `nix run` would fetch them one after the other.
+      - run: nix flake prefetch-inputs --accept-flake-config
       - id: ci
         run: nix run --accept-flake-config .#ci -- ${{ inputs.name }} ~/built
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ !cancelled() && steps.ci.outputs.new == 'true' }}
         with:
           path: ~/built
-          key: built-[${{ inputs.name }}]-${{ github.run_id }}-${{ github.run_attempt }}
+          key: made-[${{ inputs.name }}]-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() && steps.ci.outputs.settled == 'true' }}
+        with:
+          path: ~/built-settled
+          key: settled-[${{ inputs.name }}]-${{ github.run_id }}-${{ github.run_attempt }}
       - env:
           RUNS: ${{ inputs.runs }}
         run: |
