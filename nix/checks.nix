@@ -282,6 +282,12 @@ checksOf "example" example
     job = "example-app-apk";
   };
 
+  # What passed once is not checked again, except before a release.
+  known = check {
+    tools = [ pkgs.jq ];
+    run = "bash ${./known-test.sh} ${../lib/modules/ci.sh}";
+  };
+
   workflows = check {
     tools = [ pkgs.actionlint ];
     run = ''

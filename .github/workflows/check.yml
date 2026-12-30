@@ -18,8 +18,8 @@ on:
         type: string
         default: ""
 
-permissions:
-  contents: read
+# Its permissions are those of the workflow that calls it: `contents: read`, and `actions: read` to ask what has
+# passed. Without the second everything is checked.
 
 jobs:
   check:
@@ -39,34 +39,105 @@ jobs:
         run: nix build --accept-flake-config --keep-going --no-link --print-build-logs '.#ci.x86_64-linux.${{ matrix.part }}'
       - if: ${{ !inputs.runner }}
         uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
-      # A branch reads its own caches and those of main. A pull request from a fork writes to neither. The
-      # name of a part stands in brackets, since a key is found by how it begins.
-      - if: ${{ !inputs.runner }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/built
-          key: made-[${{ matrix.part }}]-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: made-[${{ matrix.part }}]-
-      - if: ${{ !inputs.runner }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/built-settled
-          key: settled-[${{ matrix.part }}]-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: settled-[${{ matrix.part }}]-
       # `nix run` would fetch them one after the other.
       - if: ${{ !inputs.runner }}
         run: nix flake prefetch-inputs --accept-flake-config
-      - id: ci
+      # Whether the same has passed already, on whatever branch: then nothing of it is done again. Never for a
+      # tag, nor when somebody starts the run.
+      - id: known
         if: ${{ !inputs.runner }}
-        run: nix run --accept-flake-config .#ci -- ${{ matrix.part }} ~/built '${{ inputs.parts }}'
+        run: nix run --accept-flake-config .#ci -- known ${{ matrix.part }} '${{ inputs.parts }}'
+        env:
+          GH_TOKEN: ${{ github.token }}
+      # A branch reads its own caches and those of main. A pull request from a fork writes to neither. The
+      # name of a part stands in brackets, since a key is found by how it begins.
+      - if: ${{ !inputs.runner && !steps.known.outputs.by && !steps.known.outputs.again }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.known.outputs.at }}
+          key: made-[${{ matrix.part }}]-${{ steps.known.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            made-[${{ matrix.part }}]-${{ steps.known.outputs.key }}-
+            made-[${{ matrix.part }}]-
+      - if: ${{ !inputs.runner && !steps.known.outputs.by && !steps.known.outputs.again }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.known.outputs.at }}-settled
+          key: settled-[${{ matrix.part }}]-${{ steps.known.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            settled-[${{ matrix.part }}]-${{ steps.known.outputs.key }}-
+            settled-[${{ matrix.part }}]-
+      # Machine tests are made of the programs that the job `checks` builds. GitHub finds a cache only for the
+      # path that it was saved from, so that their own results are kept elsewhere.
+      - if: ${{ steps.known.outputs.machines && !steps.known.outputs.by }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/built
+          key: made-[checks]-${{ github.run_id }}-none
+          restore-keys: made-[checks]-
+      - if: ${{ steps.known.outputs.machines && !steps.known.outputs.by }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/built-settled
+          key: settled-[checks]-${{ github.run_id }}-none
+          restore-keys: settled-[checks]-
+      - id: ci
+        if: ${{ !inputs.runner && !steps.known.outputs.by }}
+        run: nix run --accept-flake-config .#ci -- ${{ matrix.part }} ${{ steps.known.outputs.at }} '${{ inputs.parts }}' ~/built
       # Also after a failure: the checks that passed need not run again.
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ !cancelled() && !inputs.runner && steps.ci.outputs.new == 'true' }}
         with:
-          path: ~/built
-          key: made-[${{ matrix.part }}]-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.known.outputs.at }}
+          key: made-[${{ matrix.part }}]-${{ steps.known.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ !cancelled() && !inputs.runner && steps.ci.outputs.settled == 'true' }}
         with:
-          path: ~/built-settled
-          key: settled-[${{ matrix.part }}]-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.known.outputs.at }}-settled
+          key: settled-[${{ matrix.part }}]-${{ steps.known.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
+      # Both directories: what a later run or a release wants of them may lie in either.
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ steps.ci.outcome == 'success' && steps.known.outputs.key }}
+        with:
+          name: kept-${{ steps.known.outputs.key }}
+          path: |
+            ${{ steps.known.outputs.at }}
+            ${{ steps.known.outputs.at }}-settled
+          compression-level: 0
+          retention-days: 30
+          overwrite: true
+      # What a branch built is taken over by main, whose caches every branch reads.
+      - id: has-made
+        if: ${{ steps.known.outputs.by && github.ref_name == github.event.repository.default_branch }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.known.outputs.at }}
+          key: made-[${{ matrix.part }}]-${{ steps.known.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: made-[${{ matrix.part }}]-${{ steps.known.outputs.key }}-
+          lookup-only: true
+      - id: has-settled
+        if: ${{ steps.known.outputs.by && github.ref_name == github.event.repository.default_branch }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.known.outputs.at }}-settled
+          key: settled-[${{ matrix.part }}]-${{ steps.known.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: settled-[${{ matrix.part }}]-${{ steps.known.outputs.key }}-
+          lookup-only: true
+      - id: taken
+        if: ${{ steps.known.outputs.by && github.ref_name == github.event.repository.default_branch && !(steps.has-made.outputs.cache-matched-key && steps.has-settled.outputs.cache-matched-key) }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kept-${{ steps.known.outputs.key }}
+          run-id: ${{ steps.known.outputs.by }}
+          github-token: ${{ github.token }}
+          path: "~"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ steps.taken.outcome == 'success' && !steps.has-made.outputs.cache-matched-key }}
+        with:
+          path: ${{ steps.known.outputs.at }}
+          key: made-[${{ matrix.part }}]-${{ steps.known.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ steps.taken.outcome == 'success' && !steps.has-settled.outputs.cache-matched-key }}
+        with:
+          path: ${{ steps.known.outputs.at }}-settled
+          key: settled-[${{ matrix.part }}]-${{ steps.known.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}

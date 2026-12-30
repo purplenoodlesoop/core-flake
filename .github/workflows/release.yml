@@ -28,8 +28,7 @@ on:
         description: The password of the keystore and of the key
         required: false
 
-permissions:
-  contents: write
+# Its permissions are those of the job that calls it: `contents: write`, and `actions: read` for what the checks kept.
 
 env:
   GH_TOKEN: ${{ github.token }}
@@ -47,25 +46,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - if: ${{ !inputs.runner || matrix.system != 'x86_64-linux' }}
         uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
-      - if: ${{ !inputs.runner && inputs.part }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/built
-          key: made-[${{ inputs.part }}]-${{ github.run_id }}-release
-          restore-keys: |
-            made-[${{ inputs.part }}]-${{ github.run_id }}-
-            made-[${{ inputs.part }}]-
-      - if: ${{ !inputs.runner && inputs.part }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/built-settled
-          key: settled-[${{ inputs.part }}]-${{ github.run_id }}-release
-          restore-keys: |
-            settled-[${{ inputs.part }}]-${{ github.run_id }}-
-            settled-[${{ inputs.part }}]-
       # `nix run` would fetch them one after the other.
       - if: ${{ !inputs.runner }}
         run: nix flake prefetch-inputs --accept-flake-config
+      # What that job kept, in this run or, where it was known, in the one that it passed in. It is asked for by
+      # the job's derivation: something older has another name, and where there is nothing the release fails.
+      - id: kept
+        if: ${{ !inputs.runner && inputs.part && matrix.system == 'x86_64-linux' }}
+        run: nix run --accept-flake-config .#ci -- kept ${{ inputs.part }}
+      - if: ${{ steps.kept.outcome == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kept-${{ steps.kept.outputs.key }}
+          run-id: ${{ steps.kept.outputs.by }}
+          github-token: ${{ github.token }}
+          path: "~"
+      - if: ${{ steps.kept.outcome == 'success' }}
+        run: echo 'KEPT_BY=${{ steps.kept.outputs.by }}' >>"$GITHUB_ENV"
       - name: Put the key where SIGNING says
         env:
           KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}

@@ -5,6 +5,7 @@
 #   release.sh publish <folder>   only publish what lies there, from any system
 #
 # KEPT may name the folder that `ci` kept what it built in (modules/ci.sh), and nothing of that is built again.
+# With KEPT_BY, the run that it is from, it has to be there.
 # RELEASE is the part's name, ON "main", "tag" or "hand", and MADE what the files are made of.
 set -euo pipefail
 
@@ -26,6 +27,10 @@ sign() {
 
 files() {
   local built options=()
+  if [ -n "${KEPT_BY:-}" ] && [ ! -e "$KEPT/nix-cache-info" ]; then
+    echo "$RELEASE: the run $KEPT_BY left nothing in $KEPT, where the APK should be" >&2
+    return 1
+  fi
   if [ -e "${KEPT:-none}/nix-cache-info" ]; then
     options=(--option extra-substituters "file://$KEPT?trusted=true&priority=10 file://$KEPT-settled?trusted=true&priority=10")
   fi

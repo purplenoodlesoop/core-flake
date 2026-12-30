@@ -1,4 +1,10 @@
-# ci <part> <directory> [all parts, as JSON]
+# ci <part> <directory> [all parts, as JSON] [another such directory, which is only read]
+# ci known <part> [all parts, as JSON]
+# ci kept <part>
+#
+# `known` asks whether this very derivation of the part has passed already, on whatever branch, and tells the
+# next steps: `key` is the derivation, `by` the run that it passed in, if any, and `at` the directory for what
+# the part keeps. `kept` is for a release: `by` is the run that has what the part built, and there has to be one.
 #
 # The directory is a binary cache that CI keeps between runs. It gets everything that was built here and
 # that no public cache has: the results of the checks, and what they were made of. A check whose
@@ -7,16 +13,68 @@
 # Beside it, in <directory>-settled, lies what has outlived a change of something else, and what was only
 # fetched. That is most of it, so that CI saves little after a run.
 set -euo pipefail
-part=$1
-mkdir -p "$2" "$2-settled"
-dir=$(cd "$2" && pwd)
-# What is larger is quicker to make again than to carry around.
-most=$((300 * 1024 * 1024))
+
+is_machine() { jq -en --argjson all "${MACHINES:-[]}" --arg part "$1" '$all | index($part) != null' >/dev/null; }
+tell() {
+  echo "$1"
+  if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "$1" >>"$GITHUB_OUTPUT"; fi
+}
 
 if [ -n "${3:-}" ] && ! jq -en --argjson has "$PARTS" --argjson runs "$3" '($has | sort) == ($runs | sort)' >/dev/null; then
   echo "The workflow runs the parts $3, and the flake has $PARTS." >&2
   exit 1
 fi
+
+# passed <key> <jq condition>: the newest run that has passed with this key and meets the condition.
+passed() {
+  # A fork can leave artifacts too, and is not believed.
+  printf 'header = "Authorization: Bearer %s"' "$GH_TOKEN" |
+    curl -sSf --retry 3 --max-time 30 -K - \
+      "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts?name=kept-$1&per_page=100" |
+    jq -r --arg run "${GITHUB_RUN_ID:-}" "[.artifacts[] | select(.expired | not) | .workflow_run
+      | select(.head_repository_id == .repository_id) | .id | select($2)] | first // \"\""
+}
+
+if [ "$1" = known ] || [ "$1" = kept ]; then
+  part=$2
+  drv=$(nix eval --accept-flake-config --raw ".#ci.$SYSTEM.$part.drvPath")
+  key=$(basename "$drv" | cut -d- -f1)
+  by=""
+  # A tag, and a run that somebody starts, take no other run's word: there everything is checked.
+  asks=false
+  if [ "${GITHUB_REF_TYPE:-}" = branch ] && [ "${GITHUB_EVENT_NAME:-}" != workflow_dispatch ]; then asks=true; fi
+  if [ "$1" = kept ]; then
+    # What this run built itself comes first, and for a tag there is nothing else.
+    by=$(passed "$key" '(. | tostring) == $run')
+    if [ -z "$by" ] && [ "$asks" = true ]; then by=$(passed "$key" true); fi
+    if [ -z "$by" ]; then
+      echo "No run has kept what $part ($key) is, although it has just passed." >&2
+      exit 1
+    fi
+  elif [ "$asks" = true ] && [ "${ASK:-true}" = true ]; then
+    by=$(passed "$key" true) || {
+      echo "GitHub does not say what has passed, so it is checked." >&2
+      by=""
+    }
+  fi
+  tell "key=$key"
+  tell "by=$by"
+  if is_machine "$part"; then
+    tell "machines=true"
+    tell "at=~/results"
+    # There the machines are started again, also where nothing changed.
+    if [ "$asks" = false ]; then tell "again=true"; fi
+  else
+    tell "at=~/built"
+  fi
+  exit 0
+fi
+
+part=$1
+mkdir -p "$2" "$2-settled"
+dir=$(cd "$2" && pwd)
+# What is larger is quicker to make again than to carry around.
+most=$((300 * 1024 * 1024))
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -24,18 +82,48 @@ target=".#ci.$SYSTEM.$part"
 # A machine that starts empty fetches hundreds of small paths first.
 options=(--accept-flake-config --option max-substitution-jobs 64 --option http-connections 64)
 substituters=()
-for from in "$dir" "$dir-settled"; do
+places=("$dir" "$dir-settled")
+if [ -d "${4:-}" ] && [ "$(cd "$4" && pwd)" != "$dir" ]; then
+  more=$(cd "$4" && pwd)
+  places+=("$more" "$more-settled")
+fi
+for from in "${places[@]}"; do
   if [ -e "$from/nix-cache-info" ]; then
     # Signed by nobody: the directory is as trusted as the checkout.
     substituters+=("file://$from?trusted=true&priority=10")
   fi
 done
-if [ "${#substituters[@]}" != 0 ]; then
-  options+=(--option extra-substituters "${substituters[*]}")
-fi
 
 status=0
-nix build --no-link --keep-going --print-build-logs "${options[@]}" "$target" || status=$?
+if is_machine "$part"; then
+  # First all that the tests need, on all processors, and then one test after another: each is several
+  # machines, what they do is timed, and with a dozen starting at once some did not start.
+  drv=$(nix eval --accept-flake-config --raw "$target.drvPath")
+  # Given to a derivation, the flake's own caches are not used.
+  caches=$(nix eval --json --file flake.nix nixConfig 2>/dev/null || echo '{}')
+  substituters+=($(jq -r '.["extra-substituters"] // [] | .[]' <<<"$caches"))
+  options+=(
+    --option extra-trusted-public-keys "$(jq -r '.["extra-trusted-public-keys"] // [] | join(" ")' <<<"$caches")"
+    --option extra-substituters "${substituters[*]}"
+  )
+  nix-store --query --references "$drv" | grep -- '-vm-test-run-.*\.drv$' >"$work/tests"
+  while read -r test; do
+    hash=$(basename "$(nix-store --query --outputs "$test")" | cut -d- -f1)
+    [ -e "$dir/$hash.narinfo" ] || [ -e "$dir-settled/$hash.narinfo" ] || echo "$test"
+  done <"$work/tests" >"$work/due"
+  if [ -s "$work/due" ]; then
+    xargs nix-store --query --references <"$work/due" | grep '\.drv$' | sort -u | sed 's/$/^*/' |
+      xargs nix build --no-link --keep-going --print-build-logs "${options[@]}" || status=$?
+  fi
+  if [ "$status" = 0 ]; then
+    nix build --no-link --keep-going --print-build-logs --max-jobs 1 "${options[@]}" "$drv^*" || status=$?
+  fi
+else
+  if [ "${#substituters[@]}" != 0 ]; then
+    options+=(--option extra-substituters "${substituters[*]}")
+  fi
+  nix build --no-link --keep-going --print-build-logs "${options[@]}" "$target" || status=$?
+fi
 
 # All that the part can be made of. A failed check does not keep the others from being kept.
 nix path-info --accept-flake-config --derivation --recursive "$target" >"$work/closure"
@@ -43,6 +131,10 @@ nix path-info --accept-flake-config --derivation --recursive "$target" >"$work/c
   grep -v '\.drv$' "$work/closure" || true
   grep '\.drv$' "$work/closure" | xargs nix-store --query --outputs
 } | sort -u >"$work/named"
+if is_machine "$part"; then
+  # What the machines are made of is in the directory of the job `checks`, or is made in a moment.
+  xargs nix-store --query --outputs <"$work/tests" | sort -u >"$work/named"
+fi
 
 xargs nix-store --check-validity --print-invalid <"$work/named" | sort >"$work/absent"
 comm -23 "$work/named" "$work/absent" |
